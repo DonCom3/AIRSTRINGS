@@ -189,7 +189,23 @@ function renderStringList() {
   });
 }
 function handToWorld(point) {
-  return new THREE.Vector3((0.5 - point.x) * 7.2, (0.5 - point.y) * 4.1, 0);
+  // Переводим координаты MediaPipe в координаты видимой области видео.
+  // Видео растянуто через object-fit: cover и зеркально отражено CSS.
+  const vw = video.videoWidth || 1280;
+  const vh = video.videoHeight || 720;
+  const rect = { width: window.innerWidth, height: window.innerHeight };
+  const scale = Math.max(rect.width / vw, rect.height / vh);
+  const shownW = vw * scale;
+  const shownH = vh * scale;
+  const cropX = (shownW - rect.width) / 2;
+  const cropY = (shownH - rect.height) / 2;
+  const screenX = 1 - ((point.x * shownW - cropX) / rect.width);
+  const screenY = (point.y * shownH - cropY) / rect.height;
+  const ndc = new THREE.Vector3(screenX * 2 - 1, 1 - screenY * 2, 0);
+  ndc.unproject(camera3d);
+  const ray = ndc.sub(camera3d.position).normalize();
+  const distanceToPlane = -camera3d.position.z / ray.z;
+  return camera3d.position.clone().add(ray.multiplyScalar(distanceToPlane));
 }
 function distance(a,b) { return Math.hypot(a.x-b.x, a.y-b.y); }
 function pointSegmentDistance(p,a,b) {
@@ -235,6 +251,7 @@ function detectHands() {
     const hands = result.landmarks || [];
     const labels = result.handednesses || [];
     handState.textContent = hands.length ? hands.length + ' РУКИ В КАДРЕ' : 'РУКИ НЕ ОБНАРУЖЕНЫ';
+    document.querySelector('#handHud').dataset.detected = String(hands.length);
     const pinches = hands.map((lm,i) => ({
       lm, label: labels[i]?.[0]?.categoryName || (i===0?'Left':'Right'),
       active: distance(lm[4],lm[8]) < .075,
