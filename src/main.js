@@ -41,6 +41,7 @@ app.innerHTML = `
         <div class="guitar-label">Акустическая гитара · стальные струны</div>
         <label class="field-label" for="tuning">Базовая нота</label>
         <select id="tuning"><option value="E2">Ми · E2</option><option value="A2">Ля · A2</option><option value="D3">Ре · D3</option><option value="G3">Соль · G3</option><option value="B3">Си · B3</option><option value="E4">Ми · E4</option></select>
+        <button id="testSoundBtn" class="secondary">Проверить звук</button>
         <button id="clearBtn" class="secondary">Удалить все струны</button>
         <p class="note">Звук создаётся прямо в браузере. Для первого звука коснись экрана или нажми кнопку камеры.</p>
       </aside>
@@ -91,7 +92,7 @@ let audioContext;
 let soundfontModule = null;
 const loadedInstruments = new Map();
 let selectedInstrument = 'acoustic_guitar_steel';
-let instrumentLoading = false;
+const instrumentPromises = new Map();
 const drumPads = [];
 const drumNotes = [36,38,42,46,45,49,51,39];
 const drumNames = ['БАС-БАРАБАН','МАЛЫЙ','ЗАКРЫТЫЙ ХЭТ','ОТКРЫТЫЙ ХЭТ','ТОМ','КРАШ','РАЙД','ХЛОПОК'];
@@ -191,9 +192,11 @@ function drawTrackingOverlay(hands=[], pinches=[]) {
 }
 resizeTrackingOverlay();
 
-function ensureAudio() {
+async function ensureAudio() {
   if (!audioContext) audioContext = new (window.AudioContext || window.webkitAudioContext)();
-  if (audioContext.state === 'suspended') audioContext.resume();
+  // iOS Safari can suspend or interrupt WebAudio after tab/app changes.
+  if (audioContext.state !== 'running') await audioContext.resume();
+  if (audioContext.state !== 'running') throw new Error('AudioContext не перешёл в состояние running: ' + audioContext.state);
 }
 function noteFor(length) {
   const base = baseNotes[document.querySelector('#tuning').value] || 110;
@@ -207,17 +210,21 @@ function noteName(freq) {
 async function loadInstrument(name=selectedInstrument) {
   if(name==='drums') name='percussion';
   if(loadedInstruments.has(name)) return loadedInstruments.get(name);
-  if(instrumentLoading) {
-    while(instrumentLoading) await new Promise(resolve=>setTimeout(resolve,80));
-    if(loadedInstruments.has(name)) return loadedInstruments.get(name);
-  }
-  instrumentLoading=true;
-  try {
+  if(instrumentPromises.has(name)) return instrumentPromises.get(name);
+  const pending = (async()=>{
     if(!soundfontModule) soundfontModule=await import('https://cdn.jsdelivr.net/npm/soundfont-player@0.12.0/+esm');
-    const instrument=await soundfontModule.instrument(audioContext,name,{soundfont:'MusyngKite',format:'mp3'});
+    const createInstrument = soundfontModule.instrument || soundfontModule.default?.instrument || soundfontModule.default || soundfontModule.Soundfont?.instrument;
+    if(typeof createInstrument !== 'function') {
+      throw new Error('Не найден метод instrument() в soundfont-player. Экспорты: '+Object.keys(soundfontModule).join(', '));
+    }
+    const instrument=await createInstrument(audioContext,name,{soundfont:'MusyngKite',format:'mp3'});
+    if(!instrument || typeof instrument.play !== 'function') throw new Error('SoundFont не вернул метод play() для '+name);
     loadedInstruments.set(name,instrument);
     return instrument;
-  } finally { instrumentLoading=false; }
+  })();
+  instrumentPromises.set(name,pending);
+  try { return await pending; }
+  finally { instrumentPromises.delete(name); }
 }
 async function loadSelectedInstrument() {
   try {
@@ -230,11 +237,12 @@ async function loadSelectedInstrument() {
   }
 }
 async function playString(item, velocity = 0.8) {
-  ensureAudio();
   const freq = noteFor(item.length);
   const midi = Math.round(69 + 12 * Math.log2(freq / 440));
   try {
+    await ensureAudio();
     const instrument=await loadInstrument(selectedInstrument);
+    await ensureAudio();
     instrument.play(midi,audioContext.currentTime,{gain:Math.min(1,velocity),duration:2.8});
     item.lastNote=noteName(freq); item.lastFreq=freq;
     renderStringList();
@@ -247,9 +255,10 @@ async function playDrum(pad,velocity=.9) {
   const now=performance.now();
   if(now-(pad.lastHit||0)<115) return;
   pad.lastHit=now;
-  ensureAudio();
   try {
+    await ensureAudio();
     const kit=await loadInstrument('percussion');
+    await ensureAudio();
     kit.play(pad.note,audioContext.currentTime,{gain:Math.min(1,velocity),duration:1.6});
     pad.lastHit=performance.now();
   } catch(error) {
@@ -352,7 +361,7 @@ function pointSegmentDistance(p,a,b) {
 }
 async function startCamera() {
   try {
-    ensureAudio();
+    await ensureAudio();
     loadSelectedInstrument();
     statusEl.textContent = 'Запрашиваем камеру…';
     hintEl.textContent = 'Подтверди разрешение браузера.';
@@ -469,6 +478,23 @@ document.querySelector('#instrumentSelect').addEventListener('change',async e=>{
   } else {
     hintEl.textContent='Загружаю сэмплы выбранного инструмента…';
     if(audioContext) await loadSelectedInstrument();
+  }
+});
+document.querySelector('#testSoundBtn').addEventListener('click', async () => {
+  const button=document.querySelector('#testSoundBtn');
+  button.disabled=true; button.textContent='Загружаю звук…';
+  try {
+    await ensureAudio();
+    const isDrums=selectedInstrument==='drums';
+    const instrument=await loadInstrument(isDrums?'percussion':selectedInstrument);
+    await ensureAudio();
+    instrument.play(isDrums?36:69,audioContext.currentTime,{gain:.9,duration:isDrums?1.4:2.2});
+    hintEl.textContent='Тестовый звук воспроизведён. Если его слышно — аудиосистема работает.';
+  } catch(error) {
+    console.error('AIRSTRINGS audio test failed:',error);
+    hintEl.textContent='Ошибка звука: '+(error?.message||String(error));
+  } finally {
+    button.disabled=false; button.textContent='Проверить звук';
   }
 });
 document.querySelector('#clearBtn').addEventListener('click', () => {
