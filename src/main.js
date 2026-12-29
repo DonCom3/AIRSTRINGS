@@ -1,0 +1,239 @@
+import * as THREE from 'three';
+import './style.css';
+
+const app = document.querySelector('#app');
+app.innerHTML = `
+  <header class="topbar">
+    <a class="brand" href="#"><span class="brand-mark">A</span><span>AIR<span class="brand-light">STRINGS</span></span></a>
+    <div class="top-meta"><span class="live-dot"></span> ВИРТУАЛЬНАЯ ЛАБОРАТОРИЯ ЗВУКА</div>
+    <button id="cameraBtn" class="primary">Включить камеру</button>
+  </header>
+  <main>
+    <section class="intro">
+      <div><div class="eyebrow">ЖЕСТЫ · ПРОСТРАНСТВО · ЗВУК</div><h1>Играй в <em>воздухе.</em></h1><p>Создавай струны пальцами. Отпусти — и они останутся в пространстве.</p></div>
+      <div class="status-card"><span class="status-label">КАМЕРА И РАСПОЗНАВАНИЕ</span><strong id="status">Ожидает запуска</strong><small id="hint">Разреши доступ к камере, чтобы начать.</small></div>
+    </section>
+    <section class="workspace">
+      <div class="scene-wrap">
+        <div class="scene-head"><span>ПРОСТРАНСТВО ИНСТРУМЕНТА</span><span id="handState">РУКИ НЕ ОБНАРУЖЕНЫ</span></div>
+        <div id="scene"></div>
+        <div class="scene-tip"><span class="tip-key">1</span> Соедини большой и указательный пальцы <span class="tip-arrow">→</span> <span class="tip-key">2</span> Растяни <span class="tip-arrow">→</span> <span class="tip-key">3</span> Отпусти — струна зафиксируется</div>
+        <div class="scene-footer"><span><i class="legend-line"></i> ЗАКРЕПЛЁННАЯ СТРУНА</span><span><i class="legend-point"></i> КОНЧИК ПАЛЬЦА</span></div>
+      </div>
+      <aside class="side-panel">
+        <div class="panel-title">МОЙ ИНСТРУМЕНТ <span id="stringCount">00 СТРУН</span></div>
+        <div id="strings" class="string-list"><div class="empty">Пока нет струн.<br>Создай первую жестом.</div></div>
+        <div class="panel-divider"></div>
+        <div class="panel-title">ЗВУК</div>
+        <label class="field-label" for="waveform">Тембр</label>
+        <select id="waveform"><option value="triangle">Мягкая струна</option><option value="sine">Чистый тон</option><option value="sawtooth">Яркий синтезатор</option></select>
+        <label class="field-label" for="tuning">Базовая нота</label>
+        <select id="tuning"><option value="E2">Ми · E2</option><option value="A2">Ля · A2</option><option value="D3">Ре · D3</option><option value="G3">Соль · G3</option><option value="B3">Си · B3</option><option value="E4">Ми · E4</option></select>
+        <button id="clearBtn" class="secondary">Удалить все струны</button>
+        <p class="note">Звук создаётся прямо в браузере. Для первого звука коснись экрана или нажми кнопку камеры.</p>
+      </aside>
+    </section>
+    <section class="instructions">
+      <div><span class="step-no">01</span><strong>Захвати</strong><p>Сведи большой и указательный пальцы одной руки.</p></div>
+      <div><span class="step-no">02</span><strong>Растяни</strong><p>Не размыкая пальцы, перемести руку — появится будущая струна.</p></div>
+      <div><span class="step-no">03</span><strong>Играй</strong><p>Разомкни пальцы, чтобы закрепить струну. Проводи указательным пальцем через неё.</p></div>
+    </section>
+  </main>
+  <video id="camera" autoplay playsinline muted></video>
+  <footer> AIRSTRINGS <span>Экспериментальная версия 0.1 · Обработка видео локально в браузере</span></footer>
+`;
+
+const sceneRoot = document.querySelector('#scene');
+const scene = new THREE.Scene();
+scene.background = new THREE.Color('#090e1b');
+scene.fog = new THREE.Fog('#090e1b', 8, 24);
+const camera3d = new THREE.PerspectiveCamera(42, 1, 0.1, 100);
+camera3d.position.set(0, 0.2, 10);
+const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.setSize(sceneRoot.clientWidth, sceneRoot.clientHeight);
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+sceneRoot.appendChild(renderer.domElement);
+scene.add(new THREE.AmbientLight(0x9aadd8, 1.7));
+const keyLight = new THREE.PointLight(0x61d7ff, 18, 18);
+keyLight.position.set(-3, 4, 5); scene.add(keyLight);
+const grid = new THREE.GridHelper(16, 32, 0x263957, 0x17243a);
+grid.rotation.x = Math.PI / 2; grid.position.z = -2.2; scene.add(grid);
+const cursor = new THREE.Mesh(new THREE.SphereGeometry(0.075, 16, 16), new THREE.MeshBasicMaterial({ color: 0xffd58a }));
+cursor.visible = false; scene.add(cursor);
+const strings = [];
+const baseNotes = { E2: 82.41, A2: 110, D3: 146.83, G3: 196, B3: 246.94, E4: 329.63 };
+let audioContext;
+let handLandmarker;
+let stream;
+let tracking = false;
+let creating = null;
+let lastVideoTime = -1;
+let lastPluck = 0;
+const video = document.querySelector('#camera');
+const statusEl = document.querySelector('#status');
+const hintEl = document.querySelector('#hint');
+const handState = document.querySelector('#handState');
+
+function ensureAudio() {
+  if (!audioContext) audioContext = new (window.AudioContext || window.webkitAudioContext)();
+  if (audioContext.state === 'suspended') audioContext.resume();
+}
+function noteFor(length) {
+  const base = baseNotes[document.querySelector('#tuning').value] || 110;
+  const normalized = THREE.MathUtils.clamp(length / 3.2, 0.12, 1.8);
+  return base * Math.pow(1.75 / normalized, 1.15);
+}
+function noteName(freq) {
+  const names = ['До','До♯','Ре','Ре♯','Ми','Фа','Фа♯','Соль','Соль♯','Ля','Ля♯','Си'];
+  const midi = Math.round(69 + 12 * Math.log2(freq / 440));
+  return names[(midi % 12 + 12) % 12] + (Math.floor(midi / 12) - 1);
+}
+function playString(item, velocity = 0.8) {
+  ensureAudio();
+  const now = audioContext.currentTime;
+  const freq = noteFor(item.length);
+  const osc = audioContext.createOscillator();
+  const gain = audioContext.createGain();
+  const filter = audioContext.createBiquadFilter();
+  osc.type = document.querySelector('#waveform').value;
+  osc.frequency.setValueAtTime(freq, now);
+  filter.type = 'lowpass'; filter.frequency.value = 2400;
+  gain.gain.setValueAtTime(0.0001, now);
+  gain.gain.exponentialRampToValueAtTime(Math.max(0.02, velocity * 0.22), now + 0.008);
+  gain.gain.exponentialRampToValueAtTime(0.0001, now + 1.8);
+  osc.connect(filter); filter.connect(gain); gain.connect(audioContext.destination);
+  osc.start(now); osc.stop(now + 1.85);
+  item.lastNote = noteName(freq); item.lastFreq = freq;
+  renderStringList();
+}
+function addString(a, b) {
+  const length = a.distanceTo(b);
+  if (length < 0.22) return;
+  const geometry = new THREE.BufferGeometry().setFromPoints([a, b]);
+  const material = new THREE.LineBasicMaterial({ color: 0x62d9ff, transparent: true, opacity: 0.95 });
+  const line = new THREE.Line(geometry, material);
+  scene.add(line);
+  const item = { a: a.clone(), b: b.clone(), length, line, lastNote: noteName(noteFor(length)), lastFreq: noteFor(length) };
+  strings.push(item);
+  renderStringList();
+  playString(item, 0.45);
+}
+function renderStringList() {
+  document.querySelector('#stringCount').textContent = String(strings.length).padStart(2,'0') + ' СТРУН';
+  const root = document.querySelector('#strings');
+  if (!strings.length) { root.innerHTML = '<div class="empty">Пока нет струн.<br>Создай первую жестом.</div>'; return; }
+  root.innerHTML = '';
+  strings.forEach((s, i) => {
+    const row = document.createElement('div'); row.className = 'string-row';
+    const swatch = document.createElement('span'); swatch.className = 'string-swatch';
+    const info = document.createElement('div'); info.className = 'string-info';
+    const name = document.createElement('strong'); name.textContent = 'Струна ' + (i + 1);
+    const meta = document.createElement('small'); meta.textContent = s.lastNote + ' · ' + s.lastFreq.toFixed(1) + ' Гц';
+    info.append(name, meta);
+    const del = document.createElement('button'); del.className = 'delete-string'; del.textContent = '×'; del.title = 'Удалить струну';
+    del.addEventListener('click', () => { scene.remove(s.line); s.line.geometry.dispose(); s.line.material.dispose(); strings.splice(i,1); renderStringList(); });
+    row.append(swatch, info, del); root.append(row);
+  });
+}
+function handToWorld(point) {
+  return new THREE.Vector3((0.5 - point.x) * 7.2, (0.5 - point.y) * 4.1, 0);
+}
+function distance(a,b) { return Math.hypot(a.x-b.x, a.y-b.y); }
+function pointSegmentDistance(p,a,b) {
+  const ab = b.clone().sub(a); const ap = p.clone().sub(a);
+  const t = THREE.MathUtils.clamp(ap.dot(ab) / Math.max(ab.lengthSq(), 0.0001), 0, 1);
+  return p.distanceTo(a.clone().add(ab.multiplyScalar(t)));
+}
+async function startCamera() {
+  try {
+    ensureAudio();
+    statusEl.textContent = 'Запрашиваем камеру…';
+    hintEl.textContent = 'Подтверди разрешение браузера.';
+    stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user', width: { ideal: 1280 }, height: { ideal: 720 } }, audio: false });
+    video.srcObject = stream;
+    await video.play();
+    const vision = await import('https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/+esm');
+    const fileset = await vision.FilesetResolver.forVisionTasks('https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm');
+    handLandmarker = await vision.HandLandmarker.createFromOptions(fileset, {
+      baseOptions: { modelAssetPath: 'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task', delegate: 'GPU' },
+      runningMode: 'VIDEO', numHands: 2
+    });
+    tracking = true;
+    statusEl.textContent = 'Камера активна';
+    hintEl.textContent = 'Покажи ладони в кадре. Сведи большой и указательный пальцы.';
+    document.querySelector('#cameraBtn').textContent = 'Камера включена';
+    document.querySelector('#cameraBtn').classList.add('active');
+    detectHands();
+  } catch (error) {
+    console.error(error);
+    statusEl.textContent = 'Не удалось запустить';
+    hintEl.textContent = error?.message || 'Проверь разрешение камеры и подключение к интернету.';
+  }
+}
+function detectHands() {
+  if (!tracking || !handLandmarker) return;
+  if (video.currentTime !== lastVideoTime) {
+    lastVideoTime = video.currentTime;
+    const result = handLandmarker.detectForVideo(video, performance.now());
+    const hands = result.landmarks || [];
+    handState.textContent = hands.length ? hands.length + (hands.length === 1 ? ' РУКА В КАДРЕ' : ' РУКИ В КАДРЕ') : 'РУКИ НЕ ОБНАРУЖЕНЫ';
+    if (hands.length) {
+      const lm = hands[0];
+      const thumb = lm[4], index = lm[8];
+      const pinch = distance(thumb,index) < 0.065;
+      const midpoint = { x: (thumb.x + index.x)/2, y: (thumb.y + index.y)/2 };
+      const world = handToWorld(midpoint);
+      cursor.position.copy(world); cursor.visible = true;
+      if (pinch) {
+        if (!creating) creating = { start: world.clone(), current: world.clone() };
+        creating.current.copy(world);
+        hintEl.textContent = 'Растягивай руку — формируется струна.';
+      } else if (creating) {
+        addString(creating.start, creating.current);
+        creating = null;
+        hintEl.textContent = 'Струна закреплена. Проводи указательным пальцем через неё.';
+      } else {
+        hintEl.textContent = 'Сведи большой и указательный пальцы, чтобы создать струну.';
+        const fingertip = handToWorld(lm[8]);
+        const now = performance.now();
+        for (const s of strings) {
+          if (pointSegmentDistance(fingertip, s.a, s.b) < 0.16 && now - lastPluck > 180) {
+            lastPluck = now; playString(s, 0.8); break;
+          }
+        }
+      }
+    } else {
+      cursor.visible = false;
+    }
+  }
+  requestAnimationFrame(detectHands);
+}
+document.querySelector('#cameraBtn').addEventListener('click', startCamera);
+document.querySelector('#clearBtn').addEventListener('click', () => {
+  for (const s of strings) { scene.remove(s.line); s.line.geometry.dispose(); s.line.material.dispose(); }
+  strings.length = 0; renderStringList();
+});
+window.addEventListener('resize', () => {
+  const w = sceneRoot.clientWidth, h = sceneRoot.clientHeight;
+  camera3d.aspect = w / h; camera3d.updateProjectionMatrix(); renderer.setSize(w,h);
+});
+function animate() {
+  requestAnimationFrame(animate);
+  if (creating) {
+    // Temporary preview: the final string is fixed in world coordinates on release.
+    const points = [creating.start, creating.current];
+    if (!window.previewLine) {
+      const g = new THREE.BufferGeometry().setFromPoints(points);
+      window.previewLine = new THREE.Line(g, new THREE.LineBasicMaterial({ color: 0xffd58a, linewidth: 2 }));
+      scene.add(window.previewLine);
+    } else window.previewLine.geometry.setFromPoints(points);
+  } else if (window.previewLine) {
+    scene.remove(window.previewLine); window.previewLine.geometry.dispose(); window.previewLine.material.dispose(); window.previewLine = null;
+  }
+  renderer.render(scene, camera3d);
+}
+camera3d.aspect = sceneRoot.clientWidth / sceneRoot.clientHeight;
+camera3d.updateProjectionMatrix();
+renderStringList();
+animate();
