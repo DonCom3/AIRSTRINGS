@@ -101,6 +101,8 @@ let handLandmarker;
 let stream;
 let tracking = false;
 let creating = null;
+let pinchStartFrames = 0;
+let releaseFrames = 0;
 let lastVideoTime = -1;
 let lastPluck = 0;
 const video = document.querySelector('#camera');
@@ -173,6 +175,29 @@ function drawTrackingOverlay(hands=[], pinches=[]) {
       overlayCtx.beginPath(); overlayCtx.moveTo(creating.screenStart.x,creating.screenStart.y); overlayCtx.lineTo(creating.screenCurrent.x,creating.screenCurrent.y); overlayCtx.stroke();
     }
     overlayCtx.shadowBlur=0;
+    // Live note preview: pitch updates continuously while the user stretches the string.
+    if(selectedInstrument!=='drums' && creating.start && creating.current) {
+      const previewLength=creating.start.distanceTo(creating.current);
+      const previewFreq=noteFor(previewLength);
+      const previewNote=noteName(previewFreq);
+      const cx=(creating.screenStart.x+creating.screenCurrent.x)/2;
+      const cy=(creating.screenStart.y+creating.screenCurrent.y)/2;
+      const label='НОТА '+previewNote+'  ·  '+previewFreq.toFixed(1)+' Гц';
+      overlayCtx.font='bold 15px Arial';
+      const labelWidth=overlayCtx.measureText(label).width+28;
+      overlayCtx.fillStyle='rgba(4,12,24,.94)';
+      overlayCtx.strokeStyle='#ffe19b'; overlayCtx.lineWidth=2;
+      overlayCtx.beginPath(); overlayCtx.roundRect(cx-labelWidth/2,cy-48,labelWidth,30,9); overlayCtx.fill(); overlayCtx.stroke();
+      overlayCtx.fillStyle='#fff0c4'; overlayCtx.textAlign='center'; overlayCtx.textBaseline='middle';
+      overlayCtx.fillText(label,cx,cy-33);
+      overlayCtx.font='bold 10px Arial'; overlayCtx.fillStyle='#ffffff';
+      overlayCtx.fillText('ОТПУСТИ ОБЕ РУКИ — ЗАКРЕПИТЬ',cx,cy+22);
+    } else if(selectedInstrument==='drums' && creating) {
+      const cx=(creating.screenStart.x+creating.screenCurrent.x)/2;
+      const cy=(creating.screenStart.y+creating.screenCurrent.y)/2;
+      overlayCtx.font='bold 13px Arial'; overlayCtx.fillStyle='#fff0c4'; overlayCtx.textAlign='center';
+      overlayCtx.fillText('ОТПУСТИ ОБЕ РУКИ — СОЗДАТЬ ПЭД',cx,cy+22);
+    }
   }
   strings.forEach(s=>{
     if(!s.screenA||!s.screenB) return;
@@ -341,10 +366,13 @@ function handToWorld(point) {
 function distance(a,b) { return Math.hypot(a.x-b.x, a.y-b.y); }
 // Pinch должен быть именно контактом кончиков, а не просто сближением.
 // Порог нормализован по размеру ладони, чтобы работать на разном расстоянии от камеры.
-function isFingerContact(lm) {
+function pinchRatio(lm) {
   const pinchDistance = distance(lm[4], lm[8]);
   const palmScale = Math.max(distance(lm[0], lm[9]), 0.0001);
-  return pinchDistance / palmScale <= 0.18;
+  return pinchDistance / palmScale;
+}
+function isFingerContact(lm) {
+  return pinchRatio(lm) <= 0.14;
 }
 function pointToSegment2D(p,a,b) {
   const dx=b.x-a.x,dy=b.y-a.y;
@@ -407,7 +435,9 @@ function detectHands() {
     document.querySelector('#handHud').dataset.detected = String(hands.length);
     const pinches = hands.map((lm,i) => ({
       lm, label: labels[i]?.[0]?.categoryName || (i===0?'Left':'Right'),
+      ratio: pinchRatio(lm),
       active: isFingerContact(lm),
+      held: pinchRatio(lm) <= 0.27,
       point: handToWorld({x:(lm[4].x+lm[8].x)/2,y:(lm[4].y+lm[8].y)/2}),
       screenPoint: landmarkToScreen({x:(lm[4].x+lm[8].x)/2,y:(lm[4].y+lm[8].y)/2})
     }));
@@ -419,21 +449,51 @@ function detectHands() {
     const leftHud=document.querySelector('#leftHand'), rightHud=document.querySelector('#rightHand');
     const setHud=(el,p)=>{el.classList.toggle('seen',!!p);el.classList.toggle('pinching',!!p?.active);el.textContent=(el===leftHud?'ЛЕВАЯ':'ПРАВАЯ')+' РУКА · '+(!p?'НЕ ВИДНА':p.active?'ЗАХВАТ':'РАСПОЗНАНА');};
     setHud(leftHud,left); setHud(rightHud,right);
-    if(hands.length>=2&&left&&right&&left.active&&right.active){
-      if(!creating) creating={start:left.point.clone(),current:right.point.clone(),screenStart:{...left.screenPoint},screenCurrent:{...right.screenPoint},both:true};
-      creating.start.copy(left.point); creating.current.copy(right.point);
-      creating.screenStart={...left.screenPoint}; creating.screenCurrent={...right.screenPoint};
-      cursor.position.copy(left.point);cursor.visible=true;
-      hintEl.textContent=selectedInstrument==='drums'?'Разводи руки: круглый пэд появится между ними.':'Разводи руки: струна появится между пальцами.';
-    } else if(creating?.both) {
-      if(selectedInstrument==='drums'){
-        const dx=creating.screenCurrent.x-creating.screenStart.x,dy=creating.screenCurrent.y-creating.screenStart.y;
-        createDrumPad({x:(creating.screenStart.x+creating.screenCurrent.x)/2,y:(creating.screenStart.y+creating.screenCurrent.y)/2},Math.hypot(dx,dy)/2);
+    if(hands.length>=2&&left&&right) {
+      if(!creating) {
+        const bothPinched=left.ratio<=0.14&&right.ratio<=0.14;
+        pinchStartFrames=bothPinched?pinchStartFrames+1:0;
+        if(pinchStartFrames>=3) {
+          creating={
+            start:left.point.clone(), current:right.point.clone(),
+            screenStart:{...left.screenPoint}, screenCurrent:{...right.screenPoint},
+            both:true, releaseFrames:0
+          };
+          releaseFrames=0;
+        }
       } else {
-        addString(creating.start,creating.current,creating.screenStart,creating.screenCurrent);
+        const bothStillHeld=left.held&&right.held;
+        const bothClearlyOpen=left.ratio>=0.34&&right.ratio>=0.34;
+        if(bothStillHeld) {
+          creating.start.copy(left.point); creating.current.copy(right.point);
+          creating.screenStart={...left.screenPoint}; creating.screenCurrent={...right.screenPoint};
+          creating.releaseFrames=0;
+        } else if(bothClearlyOpen) {
+          creating.releaseFrames=(creating.releaseFrames||0)+1;
+          // Require a stable, deliberate release across several camera frames.
+          if(creating.releaseFrames>=4) {
+            if(selectedInstrument==='drums') {
+              const dx=creating.screenCurrent.x-creating.screenStart.x,dy=creating.screenCurrent.y-creating.screenStart.y;
+              createDrumPad({x:(creating.screenStart.x+creating.screenCurrent.x)/2,y:(creating.screenStart.y+creating.screenCurrent.y)/2},Math.hypot(dx,dy)/2);
+            } else {
+              addString(creating.start,creating.current,creating.screenStart,creating.screenCurrent);
+            }
+            creating=null; pinchStartFrames=0; releaseFrames=0;
+            hintEl.textContent=selectedInstrument==='drums'?'Пэд закреплён. Ударяй кончиком пальца по кругу.':'Струна закреплена. Нота зафиксирована. Играй по ней пальцем.';
+          }
+        } else {
+          // Ambiguous tracking frame: do not commit. Keep the preview and wait.
+          creating.releaseFrames=0;
+        }
       }
-      creating=null;
-      hintEl.textContent=selectedInstrument==='drums'?'Пэд закреплён. Ударяй кончиком пальца по кругу.':'Струна закреплена. Проводи пальцем поперёк неё.';
+      if(creating) {
+        cursor.position.copy(left.point); cursor.visible=true;
+        hintEl.textContent=selectedInstrument==='drums'
+          ? 'Положение пэда меняется вместе с руками. Разожми оба захвата, чтобы закрепить.'
+          : 'Смотри на название ноты и частоту над отрезком. Меняй расстояние, затем отпусти оба захвата.';
+      } else {
+        hintEl.textContent='Коснись большим и указательным пальцами обеих рук одновременно и удерживай.';
+      }
     } else if(hands.length) {
       cursor.position.copy(handToWorld(hands[0][8]));cursor.visible=true;
       hintEl.textContent=hands.length<2?'Подними вторую руку — для создания нужны обе.':'Зажми большой и указательный пальцы обеих рук одновременно.';
@@ -468,9 +528,16 @@ function detectHands() {
         });
       });
     } else {
+      if(creating) {
+        // Losing either hand is not a release gesture: cancel the draft instead of fixing it.
+        creating=null; pinchStartFrames=0; releaseFrames=0;
+        hintEl.textContent='Руки потеряны камерой. Черновик отменён — покажи обе руки снова.';
+      } else {
+        hintEl.textContent='Покажи обе руки в кадре — появятся индикаторы распознавания.';
+      }
+      lastFingerPoints.clear();
       drawTrackingOverlay([],[]);
       cursor.visible=false; previousTips=[null,null];
-      hintEl.textContent='Покажи обе руки в кадре — появятся индикаторы распознавания.';
     }
   }
   requestAnimationFrame(detectHands);
