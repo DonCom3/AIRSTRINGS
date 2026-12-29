@@ -160,9 +160,10 @@ function updateHandVisual(index, landmarks, active) {
 function addString(a, b) {
   const length = a.distanceTo(b);
   if (length < 0.22) return;
-  const geometry = new THREE.BufferGeometry().setFromPoints([a, b]);
-  const material = new THREE.LineBasicMaterial({ color: 0x62d9ff, transparent: true, opacity: 0.95 });
-  const line = new THREE.Line(geometry, material);
+  const direction=b.clone().sub(a);
+  const geometry = new THREE.TubeGeometry(new THREE.LineCurve3(a,b),48,0.018,8,false);
+  const material = new THREE.MeshBasicMaterial({ color: 0x62d9ff, transparent: true, opacity: 1 });
+  const line = new THREE.Mesh(geometry, material);
   scene.add(line);
   const item = { a: a.clone(), b: b.clone(), length, line, lastNote: noteName(noteFor(length)), lastFreq: noteFor(length), label: makeNoteLabel(noteName(noteFor(length))) };
   item.label.position.copy(a.clone().add(b).multiplyScalar(.5)).add(new THREE.Vector3(0,.18,.08)); scene.add(item.label);
@@ -173,7 +174,7 @@ function addString(a, b) {
 function renderStringList() {
   document.querySelector('#stringCount').textContent = String(strings.length).padStart(2,'0') + ' СТРУН';
   const root = document.querySelector('#strings');
-  if (!strings.length) { root.innerHTML = '<div class="empty">Нет струн</div>'; return; }
+  if (!strings.length) { root.innerHTML = '<div class="empty">Струн пока нет.<br>Создай первую двумя руками прямо в кадре.</div>'; return; }
   root.innerHTML = '';
   strings.forEach((s, i) => {
     const row = document.createElement('div'); row.className = 'string-row';
@@ -247,11 +248,13 @@ function detectHands() {
     const setHud=(el,p)=>{el.classList.toggle('seen',!!p);el.classList.toggle('pinching',!!p?.active);el.textContent=(el===leftHud?'ЛЕВАЯ':'ПРАВАЯ')+' РУКА · '+(!p?'НЕ ВИДНА':p.active?'ЗАХВАТ':'РАСПОЗНАНА');};
     setHud(leftHud,left); setHud(rightHud,right);
     if(hands.length>=2&&left&&right&&left.active&&right.active){
-      creating={start:left.point.clone(),current:right.point.clone(),both:true};
+      if(!creating) creating={start:left.point.clone(),current:right.point.clone(),both:true};
+      creating.start.copy(left.point);
+      creating.current.copy(right.point);
       cursor.position.copy(left.point);cursor.visible=true;
       hintEl.textContent='Обе руки распознаны. Разводи пальцы — струна появится между ними.';
     } else if(creating?.both) {
-      // Закрепляем только после отпускания захвата; последние координаты двух рук сохраняются.
+      // Отпускание любого захвата завершает создание; координаты сохраняются из последнего кадра с двумя руками.
       addString(creating.start,creating.current); creating=null;
       hintEl.textContent='Струна закреплена. Проводи пальцем поперёк неё.';
     } else if(hands.length) {
@@ -290,10 +293,10 @@ function animate() {
   if (creating) {
     const points = [creating.start, creating.current];
     if (!window.previewLine) {
-      const g = new THREE.BufferGeometry().setFromPoints(points);
-      window.previewLine = new THREE.Line(g, new THREE.LineBasicMaterial({ color: 0xffd58a, linewidth: 2 }));
+      const g = new THREE.TubeGeometry(new THREE.LineCurve3(points[0],points[1]),48,0.025,8,false);
+      window.previewLine = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ color: 0xffd58a }));
       scene.add(window.previewLine);
-    } else window.previewLine.geometry.setFromPoints(points);
+    } else { window.previewLine.geometry.dispose(); window.previewLine.geometry = new THREE.TubeGeometry(new THREE.LineCurve3(points[0],points[1]),48,0.025,8,false); }
   } else if (window.previewLine) {
     scene.remove(window.previewLine); window.previewLine.geometry.dispose(); window.previewLine.material.dispose(); window.previewLine = null;
   }
@@ -301,17 +304,7 @@ function animate() {
 }
 camera3d.aspect = sceneRoot.clientWidth / sceneRoot.clientHeight;
 camera3d.updateProjectionMatrix();
-// Шесть заранее установленных струн с разной длиной и разными нотами.
-for (let i = 0; i < 6; i++) {
-  const y = 2.0 - i * 0.8;
-  const length = 2.4 + i * 0.3;
-  const a = new THREE.Vector3(-length, y, 0), b = new THREE.Vector3(length, y, 0);
-  const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints([a,b]),new THREE.LineBasicMaterial({color:0x62d9ff,transparent:true,opacity:.92}));
-  scene.add(line);
-  const freq = noteFor(a.distanceTo(b)), note = noteName(freq);
-  const label = makeNoteLabel(note); label.position.set(0,y+.18,.08); scene.add(label);
-  strings.push({a,b,length:a.distanceTo(b),line,label,lastNote:note,lastFreq:freq});
-}
+// Струн при запуске нет: инструмент создаёт только игрок двумя руками.
 document.querySelector('#tuning').addEventListener('change',()=>{
   strings.forEach(s=>{
     s.lastFreq=noteFor(s.length); s.lastNote=noteName(s.lastFreq);
