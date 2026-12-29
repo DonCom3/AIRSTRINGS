@@ -21,3 +21,10 @@ body{min-height:100dvh;background:#050914}
 .topbar .brand{font-size:14px;text-shadow:0 2px 12px #000}
 .primary{background:#d6f3ffed;box-shadow:0 4px 24px #0007}
 .guitar-label{font:11px 'DM Mono',monospace;color:#8ce5ff}
+
+.hand-hud{display:flex;gap:7px;flex-wrap:wrap;margin-top:10px}
+.hand-hud span{font:700 9px 'DM Mono',monospace;letter-spacing:.5px;padding:7px 9px;border:1px solid #536176;border-radius:7px;background:#172238;color:#9eacc1;transition:all .12s}
+.hand-hud span.seen{border-color:#35d9a1;background:#07382f;color:#9ff5d5;box-shadow:0 0 16px #35d9a144}
+.hand-hud span.pinching{border-color:#ffd58a;background:#473318;color:#ffe0a6;box-shadow:0 0 18px #ffd58a66}
+.string-row{background:#07101dbd;border-radius:7px;padding:9px;margin:5px 0}
+.string-swatch{background:#62d9ff}
