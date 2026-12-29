@@ -164,10 +164,14 @@ function drawTrackingOverlay(hands=[], pinches=[]) {
   });
   // Линия создания: экранная линия видна сразу, даже пока 3D-слой не обновился.
   if(creating?.screenStart && creating?.screenCurrent){
-    overlayCtx.beginPath();
-    overlayCtx.moveTo(creating.screenStart.x,creating.screenStart.y);
-    overlayCtx.lineTo(creating.screenCurrent.x,creating.screenCurrent.y);
-    overlayCtx.strokeStyle='#ffe19b'; overlayCtx.lineWidth=5; overlayCtx.shadowColor='#ffe19b'; overlayCtx.shadowBlur=18; overlayCtx.stroke(); overlayCtx.shadowBlur=0;
+    const dx=creating.screenCurrent.x-creating.screenStart.x,dy=creating.screenCurrent.y-creating.screenStart.y;
+    overlayCtx.strokeStyle='#ffe19b'; overlayCtx.lineWidth=5; overlayCtx.shadowColor='#ffe19b'; overlayCtx.shadowBlur=18;
+    if(selectedInstrument==='drums'){
+      overlayCtx.beginPath(); overlayCtx.arc((creating.screenStart.x+creating.screenCurrent.x)/2,(creating.screenStart.y+creating.screenCurrent.y)/2,Math.max(28,Math.hypot(dx,dy)/2),0,Math.PI*2); overlayCtx.stroke();
+    } else {
+      overlayCtx.beginPath(); overlayCtx.moveTo(creating.screenStart.x,creating.screenStart.y); overlayCtx.lineTo(creating.screenCurrent.x,creating.screenCurrent.y); overlayCtx.stroke();
+    }
+    overlayCtx.shadowBlur=0;
   }
   strings.forEach(s=>{
     if(!s.screenA||!s.screenB) return;
@@ -328,6 +332,16 @@ function pointToSegment2D(p,a,b) {
   const t=Math.max(0,Math.min(1,((p.x-a.x)*dx+(p.y-a.y)*dy)/Math.max(dx*dx+dy*dy,.001)));
   return Math.hypot(p.x-(a.x+t*dx),p.y-(a.y+t*dy));
 }
+function crossesString2D(p0,p1,a,b) {
+  const sx=b.x-a.x,sy=b.y-a.y;
+  const side0=sx*(p0.y-a.y)-sy*(p0.x-a.x);
+  const side1=sx*(p1.y-a.y)-sy*(p1.x-a.x);
+  if(side0*side1>0 || Math.abs(side0-side1)<.01) return false;
+  const t=side0/(side0-side1);
+  const x=p0.x+(p1.x-p0.x)*t, y=p0.y+(p1.y-p0.y)*t;
+  const projection=((x-a.x)*sx+(y-a.y)*sy)/Math.max(sx*sx+sy*sy,.001);
+  return projection>=-.06 && projection<=1.06;
+}
 function pointSegmentDistance(p,a,b) {
   const ab = b.clone().sub(a); const ap = p.clone().sub(a);
   const t = THREE.MathUtils.clamp(ap.dot(ab) / Math.max(ab.lengthSq(), 0.0001), 0, 1);
@@ -423,7 +437,7 @@ function detectHands() {
                 if(!s.screenA||!s.screenB||now-(s.lastHit||0)<90)return;
                 const d0=pointToSegment2D(prev,s.screenA,s.screenB);
                 const d1=pointToSegment2D(tip,s.screenA,s.screenB);
-                const crossed=(d0<=15||d1<=15)&&((prev.x-s.screenA.x)*(tip.y-prev.y)-(prev.y-s.screenA.y)*(tip.x-prev.x))!==0;
+                const crossed=crossesString2D(prev,tip,s.screenA,s.screenB);
                 if(crossed&&Math.min(d0,d1)<19){
                   s.lastHit=now; playString(s,Math.min(1,.35+speed/45));
                   s.line.material.color.set(0xffd58a);setTimeout(()=>s.line.material.color.set(0x62d9ff),130);
@@ -465,7 +479,7 @@ window.addEventListener('resize', () => {
 });
 function animate() {
   requestAnimationFrame(animate);
-  if (creating) {
+  if (creating && selectedInstrument!=='drums') {
     const points = [creating.start, creating.current];
     if (!window.previewLine) {
       const g = new THREE.TubeGeometry(new THREE.LineCurve3(points[0],points[1]),48,0.025,8,false);
