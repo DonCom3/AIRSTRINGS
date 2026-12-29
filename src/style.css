@@ -28,3 +28,7 @@ body{min-height:100dvh;background:#050914}
 .hand-hud span.pinching{border-color:#ffd58a;background:#473318;color:#ffe0a6;box-shadow:0 0 18px #ffd58a66}
 .string-row{background:#07101dbd;border-radius:7px;padding:9px;margin:5px 0}
 .string-swatch{background:#62d9ff}
+
+/* Instrument selector in immersive mode */
+.instrument-select{width:auto;max-width:min(48vw,245px);min-width:0;padding:10px 30px 10px 11px;margin-left:auto;margin-right:10px;background:#07101de8;border:1px solid #62d9ff;color:#eafaff;border-radius:8px;font:600 11px Manrope;box-shadow:0 4px 24px #0007}
+@media(max-width:600px){.topbar{gap:7px;padding:0 10px}.topbar .brand{font-size:11px;letter-spacing:1px}.brand-mark{width:26px;height:26px}.instrument-select{max-width:42vw;font-size:10px;padding:9px 22px 9px 7px}.primary{padding:10px 9px;font-size:10px;white-space:nowrap}}
