@@ -394,6 +394,53 @@ function pointSegmentDistance(p,a,b) {
   const t = THREE.MathUtils.clamp(ap.dot(ab) / Math.max(ab.lengthSq(), 0.0001), 0, 1);
   return p.distanceTo(a.clone().add(ab.multiplyScalar(t)));
 }
+
+function detectInstrumentHits(hands, pinches) {
+  const now=performance.now();
+  // Проверяем кончики пальцев на каждом кадре независимо от числа видимых рук.
+  // Раньше проверка находилась только в ветке hands.length < 2, поэтому
+  // при двух руках (обычная поза для игры) ударные вообще не срабатывали.
+  if(creating) {
+    lastFingerPoints.clear();
+    return;
+  }
+  const activeKeys=new Set();
+  hands.forEach((lm,handIndex)=>{
+    [4,8,12,16,20].forEach(fingerIndex=>{
+      const tip=landmarkToScreen(lm[fingerIndex]);
+      const key=handIndex+':'+fingerIndex;
+      activeKeys.add(key);
+      const prev=lastFingerPoints.get(key);
+      const speed=prev?Math.hypot(tip.x-prev.x,tip.y-prev.y):0;
+      const pinch=pinches[handIndex];
+      if(prev && speed>3 && !pinch?.active) {
+        if(selectedInstrument==='drums') {
+          drumPads.forEach(pad=>{
+            const inside=Math.hypot(tip.x-pad.x,tip.y-pad.y)<pad.r;
+            const wasInside=Math.hypot(prev.x-pad.x,prev.y-pad.y)<pad.r;
+            if(inside && !wasInside && now-(pad.lastHit||0)>110) {
+              playDrum(pad,Math.min(1,.5+speed/40));
+            }
+          });
+        } else {
+          strings.forEach(s=>{
+            if(!s.screenA||!s.screenB||now-(s.lastHit||0)<90)return;
+            const d0=pointToSegment2D(prev,s.screenA,s.screenB);
+            const d1=pointToSegment2D(tip,s.screenA,s.screenB);
+            if(crossesString2D(prev,tip,s.screenA,s.screenB)&&Math.min(d0,d1)<19) {
+              s.lastHit=now;
+              playString(s,Math.min(1,.35+speed/45));
+              s.line.material.color.set(0xffd58a);
+              setTimeout(()=>s.line.material.color.set(0x62d9ff),130);
+            }
+          });
+        }
+      }
+      lastFingerPoints.set(key,tip);
+    });
+  });
+  for(const key of lastFingerPoints.keys()) if(!activeKeys.has(key)) lastFingerPoints.delete(key);
+}
 async function startCamera() {
   try {
     await ensureAudio();
@@ -514,36 +561,6 @@ function detectHands() {
       }
       cursor.position.copy(handToWorld(hands[0][8]));cursor.visible=true;
       hintEl.textContent=hands.length<2?'Подними вторую руку — для создания нужны обе.':'Зажми большой и указательный пальцы обеих рук одновременно.';
-      const now=performance.now();
-      pinches.forEach((p,i)=>{
-        [4,8,12,16,20].forEach((fingerIndex)=>{
-          const tip=landmarkToScreen(p.lm[fingerIndex]);
-          const key=i+':'+fingerIndex;
-          const prev=lastFingerPoints.get(key);
-          const speed=prev?Math.hypot(tip.x-prev.x,tip.y-prev.y):0;
-          if(prev&&speed>5&&!p.active){
-            if(selectedInstrument==='drums'){
-              drumPads.forEach(pad=>{
-                const inside=Math.hypot(tip.x-pad.x,tip.y-pad.y)<pad.r;
-                const wasInside=Math.hypot(prev.x-pad.x,prev.y-pad.y)<pad.r;
-                if(inside&&!wasInside&&now-(pad.lastHit||0)>110) playDrum(pad,Math.min(1,.45+speed/35));
-              });
-            } else {
-              strings.forEach(s=>{
-                if(!s.screenA||!s.screenB||now-(s.lastHit||0)<90)return;
-                const d0=pointToSegment2D(prev,s.screenA,s.screenB);
-                const d1=pointToSegment2D(tip,s.screenA,s.screenB);
-                const crossed=crossesString2D(prev,tip,s.screenA,s.screenB);
-                if(crossed&&Math.min(d0,d1)<19){
-                  s.lastHit=now; playString(s,Math.min(1,.35+speed/45));
-                  s.line.material.color.set(0xffd58a);setTimeout(()=>s.line.material.color.set(0x62d9ff),130);
-                }
-              });
-            }
-          }
-          lastFingerPoints.set(key,tip);
-        });
-      });
     } else {
       if(creating) {
         // Losing either hand is not a release gesture: cancel the draft instead of fixing it.
@@ -556,6 +573,7 @@ function detectHands() {
       drawTrackingOverlay([],[]);
       cursor.visible=false; previousTips=[null,null];
     }
+    if(hands.length) detectInstrumentHits(hands,pinches);
   }
   requestAnimationFrame(detectHands);
 }
