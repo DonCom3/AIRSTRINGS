@@ -70,6 +70,10 @@ let creating = null;
 let lastVideoTime = -1;
 let lastPluck = 0;
 const video = document.querySelector('#camera');
+video.className = 'camera-preview';
+video.setAttribute('playsinline', '');
+video.muted = true;
+sceneRoot.appendChild(video);
 const statusEl = document.querySelector('#status');
 const hintEl = document.querySelector('#hint');
 const handState = document.querySelector('#handState');
@@ -149,9 +153,11 @@ async function startCamera() {
     ensureAudio();
     statusEl.textContent = 'Запрашиваем камеру…';
     hintEl.textContent = 'Подтверди разрешение браузера.';
-    stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user', width: { ideal: 1280 }, height: { ideal: 720 } }, audio: false });
+    stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'user' }, width: { ideal: 1280 }, height: { ideal: 720 } }, audio: false });
     video.srcObject = stream;
     await video.play();
+    const activeTrack = stream.getVideoTracks()[0];
+    console.info('AIRSTRINGS camera:', activeTrack?.getSettings?.());
     const vision = await import('https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/+esm');
     const fileset = await vision.FilesetResolver.forVisionTasks('https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm');
     handLandmarker = await vision.HandLandmarker.createFromOptions(fileset, {
