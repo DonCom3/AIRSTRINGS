@@ -92,6 +92,76 @@ const statusEl = document.querySelector('#status');
 const hintEl = document.querySelector('#hint');
 const handState = document.querySelector('#handState');
 
+// Независимый 2D-слой диагностики: рисуется поверх видео и не зависит от 3D-камеры.
+const trackingOverlay = document.createElement('canvas');
+trackingOverlay.id = 'trackingOverlay';
+Object.assign(trackingOverlay.style, {
+  position:'fixed', inset:'0', width:'100vw', height:'100dvh',
+  zIndex:'3', pointerEvents:'none'
+});
+document.body.appendChild(trackingOverlay);
+const overlayCtx = trackingOverlay.getContext('2d');
+const fingerConnections = [[0,1],[1,2],[2,3],[3,4],[0,5],[5,6],[6,7],[7,8],[5,9],[9,10],[10,11],[11,12],[9,13],[13,14],[14,15],[15,16],[13,17],[17,18],[18,19],[19,20],[0,17]];
+function resizeTrackingOverlay() {
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  trackingOverlay.width = Math.round(window.innerWidth*dpr);
+  trackingOverlay.height = Math.round(window.innerHeight*dpr);
+  overlayCtx.setTransform(dpr,0,0,dpr,0,0);
+}
+function landmarkToScreen(p) {
+  const vw=video.videoWidth||1280, vh=video.videoHeight||720;
+  const scale=Math.max(window.innerWidth/vw,window.innerHeight/vh);
+  const shownW=vw*scale, shownH=vh*scale;
+  const cropX=(shownW-window.innerWidth)/2, cropY=(shownH-window.innerHeight)/2;
+  return {
+    x: window.innerWidth - (p.x*shownW-cropX),
+    y: p.y*shownH-cropY
+  };
+}
+function drawTrackingOverlay(hands=[], pinches=[]) {
+  const w=window.innerWidth,h=window.innerHeight;
+  overlayCtx.clearRect(0,0,w,h);
+  hands.forEach((lm,handIndex)=>{
+    const pts=lm.map(landmarkToScreen);
+    overlayCtx.lineCap='round'; overlayCtx.lineJoin='round';
+    overlayCtx.strokeStyle=handIndex===0?'rgba(75,224,255,.95)':'rgba(255,190,92,.95)';
+    overlayCtx.lineWidth=3;
+    fingerConnections.forEach(([a,b])=>{
+      overlayCtx.beginPath(); overlayCtx.moveTo(pts[a].x,pts[a].y); overlayCtx.lineTo(pts[b].x,pts[b].y); overlayCtx.stroke();
+    });
+    pts.forEach((p,i)=>{
+      const tip=[4,8,12,16,20].includes(i);
+      overlayCtx.beginPath(); overlayCtx.arc(p.x,p.y,tip?7:4.5,0,Math.PI*2);
+      overlayCtx.fillStyle=tip?'#fff0a8':(handIndex===0?'#4be0ff':'#ffbe5c');
+      overlayCtx.fill();
+      overlayCtx.strokeStyle='#07111f'; overlayCtx.lineWidth=1.5; overlayCtx.stroke();
+    });
+    const pinch=pinches[handIndex];
+    if(pinch?.active){
+      const p=landmarkToScreen({x:(lm[4].x+lm[8].x)/2,y:(lm[4].y+lm[8].y)/2});
+      overlayCtx.beginPath(); overlayCtx.arc(p.x,p.y,15,0,Math.PI*2);
+      overlayCtx.strokeStyle='#ffe19b'; overlayCtx.lineWidth=3; overlayCtx.stroke();
+    }
+  });
+  // Линия создания: экранная линия видна сразу, даже пока 3D-слой не обновился.
+  if(creating?.screenStart && creating?.screenCurrent){
+    overlayCtx.beginPath();
+    overlayCtx.moveTo(creating.screenStart.x,creating.screenStart.y);
+    overlayCtx.lineTo(creating.screenCurrent.x,creating.screenCurrent.y);
+    overlayCtx.strokeStyle='#ffe19b'; overlayCtx.lineWidth=5; overlayCtx.shadowColor='#ffe19b'; overlayCtx.shadowBlur=18; overlayCtx.stroke(); overlayCtx.shadowBlur=0;
+  }
+  strings.forEach(s=>{
+    if(!s.screenA||!s.screenB) return;
+    overlayCtx.beginPath(); overlayCtx.moveTo(s.screenA.x,s.screenA.y); overlayCtx.lineTo(s.screenB.x,s.screenB.y);
+    overlayCtx.strokeStyle='#62e7ff'; overlayCtx.lineWidth=4; overlayCtx.shadowColor='#62e7ff'; overlayCtx.shadowBlur=14; overlayCtx.stroke(); overlayCtx.shadowBlur=0;
+    const mx=(s.screenA.x+s.screenB.x)/2,my=(s.screenA.y+s.screenB.y)/2;
+    overlayCtx.fillStyle='#061322'; overlayCtx.strokeStyle='#62e7ff'; overlayCtx.lineWidth=2;
+    overlayCtx.beginPath(); overlayCtx.roundRect(mx-25,my-17,50,27,8); overlayCtx.fill(); overlayCtx.stroke();
+    overlayCtx.fillStyle='#eafaff'; overlayCtx.font='bold 14px Arial'; overlayCtx.textAlign='center'; overlayCtx.textBaseline='middle'; overlayCtx.fillText(s.lastNote||'E',mx,my-3);
+  });
+}
+resizeTrackingOverlay();
+
 function ensureAudio() {
   if (!audioContext) audioContext = new (window.AudioContext || window.webkitAudioContext)();
   if (audioContext.state === 'suspended') audioContext.resume();
@@ -157,7 +227,7 @@ function updateHandVisual(index, landmarks, active) {
   visual.joints.forEach((m,i)=>{m.position.copy(pts[i]);m.material.color.set(i===4||i===8?0xffd58a:0x62d9ff);});
   visual.bones.forEach((line,i)=>line.geometry.setFromPoints([pts[visual.bonePairs[i][0]],pts[visual.bonePairs[i][1]]]));
 }
-function addString(a, b) {
+function addString(a, b, screenA=null, screenB=null) {
   const length = a.distanceTo(b);
   if (length < 0.22) return;
   const direction=b.clone().sub(a);
@@ -165,7 +235,7 @@ function addString(a, b) {
   const material = new THREE.MeshBasicMaterial({ color: 0x62d9ff, transparent: true, opacity: 1 });
   const line = new THREE.Mesh(geometry, material);
   scene.add(line);
-  const item = { a: a.clone(), b: b.clone(), length, line, lastNote: noteName(noteFor(length)), lastFreq: noteFor(length), label: makeNoteLabel(noteName(noteFor(length))) };
+  const item = { a: a.clone(), b: b.clone(), screenA, screenB, length, line, lastNote: noteName(noteFor(length)), lastFreq: noteFor(length), label: makeNoteLabel(noteName(noteFor(length))) };
   item.label.position.copy(a.clone().add(b).multiplyScalar(.5)).add(new THREE.Vector3(0,.18,.08)); scene.add(item.label);
   strings.push(item);
   renderStringList();
@@ -255,9 +325,11 @@ function detectHands() {
     const pinches = hands.map((lm,i) => ({
       lm, label: labels[i]?.[0]?.categoryName || (i===0?'Left':'Right'),
       active: distance(lm[4],lm[8]) < .075,
-      point: handToWorld({x:(lm[4].x+lm[8].x)/2,y:(lm[4].y+lm[8].y)/2})
+      point: handToWorld({x:(lm[4].x+lm[8].x)/2,y:(lm[4].y+lm[8].y)/2}),
+      screenPoint: landmarkToScreen({x:(lm[4].x+lm[8].x)/2,y:(lm[4].y+lm[8].y)/2})
     }));
     pinches.forEach((p,i)=>updateHandVisual(i,p.lm,true));
+    drawTrackingOverlay(hands,pinches);
     for(let i=hands.length;i<2;i++) updateHandVisual(i,null,false);
     const left=pinches.find(p=>p.label.toLowerCase().includes('left'))||pinches[0];
     const right=pinches.find(p=>p.label.toLowerCase().includes('right'))||pinches[1];
@@ -265,14 +337,16 @@ function detectHands() {
     const setHud=(el,p)=>{el.classList.toggle('seen',!!p);el.classList.toggle('pinching',!!p?.active);el.textContent=(el===leftHud?'ЛЕВАЯ':'ПРАВАЯ')+' РУКА · '+(!p?'НЕ ВИДНА':p.active?'ЗАХВАТ':'РАСПОЗНАНА');};
     setHud(leftHud,left); setHud(rightHud,right);
     if(hands.length>=2&&left&&right&&left.active&&right.active){
-      if(!creating) creating={start:left.point.clone(),current:right.point.clone(),both:true};
+      if(!creating) creating={start:left.point.clone(),current:right.point.clone(),screenStart:{...left.screenPoint},screenCurrent:{...right.screenPoint},both:true};
       creating.start.copy(left.point);
       creating.current.copy(right.point);
+      creating.screenStart={...left.screenPoint};
+      creating.screenCurrent={...right.screenPoint};
       cursor.position.copy(left.point);cursor.visible=true;
       hintEl.textContent='Обе руки распознаны. Разводи пальцы — струна появится между ними.';
     } else if(creating?.both) {
       // Отпускание любого захвата завершает создание; координаты сохраняются из последнего кадра с двумя руками.
-      addString(creating.start,creating.current); creating=null;
+      addString(creating.start,creating.current,creating.screenStart,creating.screenCurrent); creating=null;
       hintEl.textContent='Струна закреплена. Проводи пальцем поперёк неё.';
     } else if(hands.length) {
       cursor.position.copy(handToWorld(hands[0][8]));cursor.visible=true;
@@ -289,6 +363,7 @@ function detectHands() {
         previousTips[i]=tip;
       });
     } else {
+      drawTrackingOverlay([],[]);
       cursor.visible=false; previousTips=[null,null];
       hintEl.textContent='Покажи обе руки в кадре — появятся индикаторы распознавания.';
     }
@@ -302,6 +377,7 @@ document.querySelector('#clearBtn').addEventListener('click', () => {
   strings.length = 0; renderStringList();
 });
 window.addEventListener('resize', () => {
+  resizeTrackingOverlay();
   const w = sceneRoot.clientWidth, h = sceneRoot.clientHeight;
   camera3d.aspect = w / h; camera3d.updateProjectionMatrix(); renderer.setSize(w,h);
 });
