@@ -300,7 +300,7 @@ function addString(a, b, screenA=null, screenB=null) {
   item.label.position.copy(a.clone().add(b).multiplyScalar(.5)).add(new THREE.Vector3(0,.18,.08)); scene.add(item.label);
   strings.push(item);
   renderStringList();
-  playString(item, 0.35);
+  // Создание струны только добавляет ноту в пространство; звук звучит при игре по ней.
 }
 function renderStringList() {
   document.querySelector('#stringCount').textContent = String(strings.length).padStart(2,'0') + ' СТРУН';
@@ -339,6 +339,13 @@ function handToWorld(point) {
   return camera3d.position.clone().add(ray.multiplyScalar(distanceToPlane));
 }
 function distance(a,b) { return Math.hypot(a.x-b.x, a.y-b.y); }
+// Pinch должен быть именно контактом кончиков, а не просто сближением.
+// Порог нормализован по размеру ладони, чтобы работать на разном расстоянии от камеры.
+function isFingerContact(lm) {
+  const pinchDistance = distance(lm[4], lm[8]);
+  const palmScale = Math.max(distance(lm[0], lm[9]), 0.0001);
+  return pinchDistance / palmScale <= 0.18;
+}
 function pointToSegment2D(p,a,b) {
   const dx=b.x-a.x,dy=b.y-a.y;
   const t=Math.max(0,Math.min(1,((p.x-a.x)*dx+(p.y-a.y)*dy)/Math.max(dx*dx+dy*dy,.001)));
@@ -400,7 +407,7 @@ function detectHands() {
     document.querySelector('#handHud').dataset.detected = String(hands.length);
     const pinches = hands.map((lm,i) => ({
       lm, label: labels[i]?.[0]?.categoryName || (i===0?'Left':'Right'),
-      active: distance(lm[4],lm[8]) < .075,
+      active: isFingerContact(lm),
       point: handToWorld({x:(lm[4].x+lm[8].x)/2,y:(lm[4].y+lm[8].y)/2}),
       screenPoint: landmarkToScreen({x:(lm[4].x+lm[8].x)/2,y:(lm[4].y+lm[8].y)/2})
     }));
