@@ -98,8 +98,7 @@ function ensureAudio() {
 }
 function noteFor(length) {
   const base = baseNotes[document.querySelector('#tuning').value] || 110;
-  const normalized = THREE.MathUtils.clamp(length / 3.2, 0.12, 1.8);
-  return base * Math.pow(1.75 / normalized, 1.15);
+  return THREE.MathUtils.clamp(base * Math.pow(2, (6.3 - length) / 2.2), 55, 880);
 }
 function noteName(freq) {
   const names = ['C','C#','D','D#','E','F','F#','G','G#','A','A#','B'];
