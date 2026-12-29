@@ -47,9 +47,9 @@ app.innerHTML = `
       </aside>
     </section>
     <section class="instructions">
-      <div><span class="step-no">01</span><strong>Захвати</strong><p>Зажми большой и указательный пальцы обеих рук.</p></div>
-      <div><span class="step-no">02</span><strong>Растяни</strong><p>Разводи руки в стороны — струна растянется между пальцами.</p></div>
-      <div><span class="step-no">03</span><strong>Играй</strong><p>Разомкни пальцы обеих рук, чтобы закрепить струну. Проводи пальцем поперёк неё.</p></div>
+      <div><span class="step-no">01</span><strong>Захвати</strong><p>Соедини большой и указательный пальцы обеих рук. Удерживай захват.</p></div>
+      <div><span class="step-no">02</span><strong>Растяни</strong><p>Разводи руки. Над отрезком в реальном времени появятся нота и частота — меняй длину, чтобы выбрать высоту.</p></div>
+      <div><span class="step-no">03</span><strong>Играй</strong><p>Отпусти оба захвата. Нота закрепится только после устойчивого распознавания отпускания. Проводи пальцем поперёк струны.</p></div>
     </section>
   </main>
   <video id="camera" autoplay playsinline muted></video>
@@ -474,9 +474,16 @@ function detectHands() {
           if(creating.releaseFrames>=4) {
             if(selectedInstrument==='drums') {
               const dx=creating.screenCurrent.x-creating.screenStart.x,dy=creating.screenCurrent.y-creating.screenStart.y;
-              createDrumPad({x:(creating.screenStart.x+creating.screenCurrent.x)/2,y:(creating.screenStart.y+creating.screenCurrent.y)/2},Math.hypot(dx,dy)/2);
+              const radius=Math.hypot(dx,dy)/2;
+              if(radius>=32) createDrumPad({x:(creating.screenStart.x+creating.screenCurrent.x)/2,y:(creating.screenStart.y+creating.screenCurrent.y)/2},radius);
+              else hintEl.textContent='Пэд слишком маленький. Разведи руки шире и отпусти захваты.';
             } else {
-              addString(creating.start,creating.current,creating.screenStart,creating.screenCurrent);
+              const span=distance(creating.screenStart,creating.screenCurrent);
+              if(span>=70 && creating.start.distanceTo(creating.current)>=0.5) {
+                addString(creating.start,creating.current,creating.screenStart,creating.screenCurrent);
+              } else {
+                hintEl.textContent='Отрезок слишком короткий. Разведи руки дальше — тогда появится устойчивая нота.';
+              }
             }
             creating=null; pinchStartFrames=0; releaseFrames=0;
             hintEl.textContent=selectedInstrument==='drums'?'Пэд закреплён. Ударяй кончиком пальца по кругу.':'Струна закреплена. Нота зафиксирована. Играй по ней пальцем.';
@@ -495,6 +502,11 @@ function detectHands() {
         hintEl.textContent='Коснись большим и указательным пальцами обеих рук одновременно и удерживай.';
       }
     } else if(hands.length) {
+      if(creating) {
+        // One missing hand cannot count as a deliberate two-hand release.
+        creating=null; pinchStartFrames=0; releaseFrames=0;
+        hintEl.textContent='Нужны обе руки. Черновик отменён, покажи обе руки снова.';
+      }
       cursor.position.copy(handToWorld(hands[0][8]));cursor.visible=true;
       hintEl.textContent=hands.length<2?'Подними вторую руку — для создания нужны обе.':'Зажми большой и указательный пальцы обеих рук одновременно.';
       const now=performance.now();
