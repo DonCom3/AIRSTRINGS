@@ -96,6 +96,9 @@ const instrumentPromises = new Map();
 const drumPads = [];
 const drumNotes = [36,38,42,46,45,49,51,39];
 const drumNames = ['БАС-БАРАБАН','МАЛЫЙ','ЗАКРЫТЫЙ ХЭТ','ОТКРЫТЫЙ ХЭТ','ТОМ','КРАШ','РАЙД','ХЛОПОК'];
+// soundfont-player не содержит инструмента с именем "percussion".
+// Используем реально существующие GM-пресеты библиотеки для каждого типа пэда.
+const drumInstruments = ['synth_drum','taiko_drum','woodblock','reverse_cymbal','melodic_tom','reverse_cymbal','tubular_bells','applause'];
 let lastFingerPoints = new Map();
 let handLandmarker;
 let stream;
@@ -253,9 +256,9 @@ async function loadInstrument(name=selectedInstrument) {
 }
 async function loadSelectedInstrument() {
   try {
-    const name=selectedInstrument==='drums'?'percussion':selectedInstrument;
+    const name=selectedInstrument==='drums'?'synth_drum':selectedInstrument;
     await loadInstrument(name);
-    hintEl.textContent=selectedInstrument==='drums'?'Набор ударных загружен. Создавай круглые пэды и стучи по ним.':'Звуковые сэмплы инструмента загружены.';
+    hintEl.textContent=selectedInstrument==='drums'?'Звуковые сэмплы ударных загружены. Создавай круглые пэды и стучи по ним.':'Звуковые сэмплы инструмента загружены.';
   } catch(error) {
     console.error('Soundfont load failed:',error);
     hintEl.textContent='Не удалось загрузить сэмплы. Проверь интернет-соединение.';
@@ -278,22 +281,22 @@ async function playString(item, velocity = 0.8) {
 }
 async function playDrum(pad,velocity=.9) {
   const now=performance.now();
-  if(now-(pad.lastHit||0)<115) return;
+  if(now-(pad.lastHit||0)<180) return;
   pad.lastHit=now;
   try {
     await ensureAudio();
-    const kit=await loadInstrument('percussion');
+    const sample=await loadInstrument(pad.instrument);
     await ensureAudio();
-    kit.play(pad.note,audioContext.currentTime,{gain:Math.min(1,velocity),duration:1.6});
-    pad.lastHit=performance.now();
+    sample.play(pad.note,audioContext.currentTime,{gain:Math.min(1,velocity),duration:1.8});
+    hintEl.textContent='Удар: '+pad.name;
   } catch(error) {
-    console.error('Drum samples unavailable:',error);
-    hintEl.textContent='Не удалось загрузить сэмплы ударных.';
+    console.error('Drum sample unavailable:',pad.instrument,error);
+    hintEl.textContent='Ошибка сэмпла '+pad.name+': '+(error?.message||String(error));
   }
 }
 function createDrumPad(center,radius) {
   const index=drumPads.length%drumNotes.length;
-  drumPads.push({x:center.x,y:center.y,r:Math.max(28,Math.min(105,radius)),note:drumNotes[index],name:drumNames[index],lastHit:0});
+  drumPads.push({x:center.x,y:center.y,r:Math.max(28,Math.min(105,radius)),note:drumNotes[index],name:drumNames[index],instrument:drumInstruments[index],lastHit:0});
   hintEl.textContent='Круглый пэд создан: коснись его кончиком пальца.';
 }
 
@@ -416,10 +419,17 @@ function detectInstrumentHits(hands, pinches) {
       if(prev && speed>3 && !pinch?.active) {
         if(selectedInstrument==='drums') {
           drumPads.forEach(pad=>{
-            const inside=Math.hypot(tip.x-pad.x,tip.y-pad.y)<pad.r;
-            const wasInside=Math.hypot(prev.x-pad.x,prev.y-pad.y)<pad.r;
-            if(inside && !wasInside && now-(pad.lastHit||0)>110) {
-              playDrum(pad,Math.min(1,.5+speed/40));
+            const currentDistance=Math.hypot(tip.x-pad.x,tip.y-pad.y);
+            const previousDistance=Math.hypot(prev.x-pad.x,prev.y-pad.y);
+            // Удар — быстрое движение кончика через рабочую область пэда.
+            // Проверяем не только вход внутрь, но и пересечение круга отрезком
+            // между соседними кадрами, чтобы не терять быстрые касания.
+            const dx=tip.x-prev.x,dy=tip.y-prev.y;
+            const t=THREE.MathUtils.clamp(((pad.x-prev.x)*dx+(pad.y-prev.y)*dy)/Math.max(dx*dx+dy*dy,.001),0,1);
+            const closest=Math.hypot(prev.x+dx*t-pad.x,prev.y+dy*t-pad.y);
+            const crossed=closest<=pad.r*.78 && (previousDistance>pad.r*.55 || currentDistance>pad.r*.55);
+            if(crossed && speed>2.2 && now-(pad.lastHit||0)>180) {
+              playDrum(pad,Math.min(1,.5+speed/38));
             }
           });
         } else {
@@ -595,9 +605,9 @@ document.querySelector('#testSoundBtn').addEventListener('click', async () => {
   try {
     await ensureAudio();
     const isDrums=selectedInstrument==='drums';
-    const instrument=await loadInstrument(isDrums?'percussion':selectedInstrument);
+    const instrument=await loadInstrument(isDrums?'synth_drum':selectedInstrument);
     await ensureAudio();
-    instrument.play(isDrums?36:69,audioContext.currentTime,{gain:.9,duration:isDrums?1.4:2.2});
+    instrument.play(isDrums?60:69,audioContext.currentTime,{gain:.9,duration:isDrums?1.4:2.2});
     hintEl.textContent='Тестовый звук воспроизведён. Если его слышно — аудиосистема работает.';
   } catch(error) {
     console.error('AIRSTRINGS audio test failed:',error);
