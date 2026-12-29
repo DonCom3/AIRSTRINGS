@@ -472,21 +472,26 @@ function detectHands() {
           creating.releaseFrames=(creating.releaseFrames||0)+1;
           // Require a stable, deliberate release across several camera frames.
           if(creating.releaseFrames>=4) {
+            let createdSuccessfully=false;
             if(selectedInstrument==='drums') {
               const dx=creating.screenCurrent.x-creating.screenStart.x,dy=creating.screenCurrent.y-creating.screenStart.y;
               const radius=Math.hypot(dx,dy)/2;
-              if(radius>=32) createDrumPad({x:(creating.screenStart.x+creating.screenCurrent.x)/2,y:(creating.screenStart.y+creating.screenCurrent.y)/2},radius);
+              if(radius>=32) {
+                createDrumPad({x:(creating.screenStart.x+creating.screenCurrent.x)/2,y:(creating.screenStart.y+creating.screenCurrent.y)/2},radius);
+                createdSuccessfully=true;
+              }
               else hintEl.textContent='Пэд слишком маленький. Разведи руки шире и отпусти захваты.';
             } else {
               const span=distance(creating.screenStart,creating.screenCurrent);
               if(span>=70 && creating.start.distanceTo(creating.current)>=0.5) {
                 addString(creating.start,creating.current,creating.screenStart,creating.screenCurrent);
+                createdSuccessfully=true;
               } else {
                 hintEl.textContent='Отрезок слишком короткий. Разведи руки дальше — тогда появится устойчивая нота.';
               }
             }
             creating=null; pinchStartFrames=0; releaseFrames=0;
-            hintEl.textContent=selectedInstrument==='drums'?'Пэд закреплён. Ударяй кончиком пальца по кругу.':'Струна закреплена. Нота зафиксирована. Играй по ней пальцем.';
+            if(createdSuccessfully) hintEl.textContent=selectedInstrument==='drums'?'Пэд закреплён. Ударяй кончиком пальца по кругу.':'Струна закреплена. Нота зафиксирована. Играй по ней пальцем.';
           }
         } else {
           // Ambiguous tracking frame: do not commit. Keep the preview and wait.
