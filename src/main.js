@@ -244,6 +244,9 @@ async function playString(item, velocity = 0.8) {
   }
 }
 async function playDrum(pad,velocity=.9) {
+  const now=performance.now();
+  if(now-(pad.lastHit||0)<115) return;
+  pad.lastHit=now;
   ensureAudio();
   try {
     const kit=await loadInstrument('percussion');
