@@ -9,23 +9,23 @@ app.innerHTML = `
   </header>
   <main>
     <section class="intro">
-      <div><div class="eyebrow">ЖЕСТЫ · ПРОСТРАНСТВО · ЗВУК</div><h1>Играй в <em>воздухе.</em></h1><p>Создавай струны пальцами. Отпусти — и они останутся в пространстве.</p></div>
+      <div><div class="eyebrow">ЖЕСТЫ · ПРОСТРАНСТВО · ЗВУК</div><h1>Играй в <em>воздухе.</em></h1><p>Две руки создают струну. Пальцы играют на настоящем гитарном тембре.</p></div>
       <div class="status-card"><span class="status-label">КАМЕРА И РАСПОЗНАВАНИЕ</span><strong id="status">Ожидает запуска</strong><small id="hint">Разреши доступ к камере, чтобы начать.</small></div>
     </section>
     <section class="workspace">
       <div class="scene-wrap">
         <div class="scene-head"><span>ПРОСТРАНСТВО ИНСТРУМЕНТА</span><span id="handState">РУКИ НЕ ОБНАРУЖЕНЫ</span></div>
         <div id="scene"></div>
-        <div class="scene-tip"><span class="tip-key">1</span> Соедини большой и указательный пальцы <span class="tip-arrow">→</span> <span class="tip-key">2</span> Растяни <span class="tip-arrow">→</span> <span class="tip-key">3</span> Отпусти — струна зафиксируется</div>
+        <div class="scene-tip"><span class="tip-key">1</span> Зажми пальцами обеих рук → разведи руки → отпусти для фиксации</div>
         <div class="scene-footer"><span><i class="legend-line"></i> ЗАКРЕПЛЁННАЯ СТРУНА</span><span><i class="legend-point"></i> КОНЧИК ПАЛЬЦА</span></div>
       </div>
       <aside class="side-panel">
         <div class="panel-title">МОЙ ИНСТРУМЕНТ <span id="stringCount">00 СТРУН</span></div>
-        <div id="strings" class="string-list"><div class="empty">Пока нет струн.<br>Создай первую жестом.</div></div>
+        <div id="strings" class="string-list"></div>
         <div class="panel-divider"></div>
         <div class="panel-title">ЗВУК</div>
         <label class="field-label" for="waveform">Тембр</label>
-        <select id="waveform"><option value="triangle">Мягкая струна</option><option value="sine">Чистый тон</option><option value="sawtooth">Яркий синтезатор</option></select>
+        <div class="guitar-label">Акустическая гитара · стальные струны</div>
         <label class="field-label" for="tuning">Базовая нота</label>
         <select id="tuning"><option value="E2">Ми · E2</option><option value="A2">Ля · A2</option><option value="D3">Ре · D3</option><option value="G3">Соль · G3</option><option value="B3">Си · B3</option><option value="E4">Ми · E4</option></select>
         <button id="clearBtn" class="secondary">Удалить все струны</button>
@@ -33,9 +33,9 @@ app.innerHTML = `
       </aside>
     </section>
     <section class="instructions">
-      <div><span class="step-no">01</span><strong>Захвати</strong><p>Сведи большой и указательный пальцы одной руки.</p></div>
-      <div><span class="step-no">02</span><strong>Растяни</strong><p>Не размыкая пальцы, перемести руку — появится будущая струна.</p></div>
-      <div><span class="step-no">03</span><strong>Играй</strong><p>Разомкни пальцы, чтобы закрепить струну. Проводи указательным пальцем через неё.</p></div>
+      <div><span class="step-no">01</span><strong>Захвати</strong><p>Зажми большой и указательный пальцы обеих рук.</p></div>
+      <div><span class="step-no">02</span><strong>Растяни</strong><p>Разводи руки в стороны — струна растянется между пальцами.</p></div>
+      <div><span class="step-no">03</span><strong>Играй</strong><p>Разомкни пальцы обеих рук, чтобы закрепить струну. Проводи пальцем поперёк неё.</p></div>
     </section>
   </main>
   <video id="camera" autoplay playsinline muted></video>
@@ -44,11 +44,10 @@ app.innerHTML = `
 
 const sceneRoot = document.querySelector('#scene');
 const scene = new THREE.Scene();
-scene.background = new THREE.Color('#090e1b');
-scene.fog = new THREE.Fog('#090e1b', 8, 24);
+scene.background = null;
 const camera3d = new THREE.PerspectiveCamera(42, 1, 0.1, 100);
 camera3d.position.set(0, 0.2, 10);
-const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false });
+const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
 renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
 renderer.setSize(sceneRoot.clientWidth, sceneRoot.clientHeight);
 renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -63,6 +62,8 @@ cursor.visible = false; scene.add(cursor);
 const strings = [];
 const baseNotes = { E2: 82.41, A2: 110, D3: 146.83, G3: 196, B3: 246.94, E4: 329.63 };
 let audioContext;
+let guitarInstrument = null;
+let guitarLoading = false;
 let handLandmarker;
 let stream;
 let tracking = false;
@@ -92,24 +93,42 @@ function noteName(freq) {
   const midi = Math.round(69 + 12 * Math.log2(freq / 440));
   return names[(midi % 12 + 12) % 12] + (Math.floor(midi / 12) - 1);
 }
+async function loadGuitar() {
+  if (guitarInstrument || guitarLoading) return;
+  guitarLoading = true;
+  try {
+    const sf = await import('https://cdn.jsdelivr.net/npm/soundfont-player@0.12.0/+esm');
+    guitarInstrument = await sf.instrument(audioContext, 'acoustic_guitar_steel', {
+      soundfont: 'MusyngKite', format: 'mp3'
+    });
+    hintEl.textContent = 'Акустическая гитара загружена. Играй!';
+  } catch (e) {
+    console.warn('Не удалось загрузить библиотеку гитары, включён резервный звук', e);
+  } finally { guitarLoading = false; }
+}
 function playString(item, velocity = 0.8) {
   ensureAudio();
-  const now = audioContext.currentTime;
   const freq = noteFor(item.length);
-  const osc = audioContext.createOscillator();
-  const gain = audioContext.createGain();
-  const filter = audioContext.createBiquadFilter();
-  osc.type = document.querySelector('#waveform').value;
-  osc.frequency.setValueAtTime(freq, now);
-  filter.type = 'lowpass'; filter.frequency.value = 2400;
-  gain.gain.setValueAtTime(0.0001, now);
-  gain.gain.exponentialRampToValueAtTime(Math.max(0.02, velocity * 0.22), now + 0.008);
-  gain.gain.exponentialRampToValueAtTime(0.0001, now + 1.8);
-  osc.connect(filter); filter.connect(gain); gain.connect(audioContext.destination);
-  osc.start(now); osc.stop(now + 1.85);
+  const midi = Math.round(69 + 12 * Math.log2(freq / 440));
+  if (guitarInstrument) {
+    guitarInstrument.play(midi, audioContext.currentTime, { gain: Math.min(1, velocity), duration: 2.8 });
+  } else {
+    const now = audioContext.currentTime;
+    const osc = audioContext.createOscillator();
+    const gain = audioContext.createGain();
+    const body = audioContext.createBiquadFilter();
+    osc.type = 'triangle'; osc.frequency.setValueAtTime(freq, now);
+    body.type = 'lowpass'; body.frequency.setValueAtTime(1900, now);
+    gain.gain.setValueAtTime(0.0001, now);
+    gain.gain.exponentialRampToValueAtTime(Math.max(0.015, velocity * 0.16), now + 0.006);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + 1.25);
+    osc.connect(body); body.connect(gain); gain.connect(audioContext.destination);
+    osc.start(now); osc.stop(now + 1.3);
+  }
   item.lastNote = noteName(freq); item.lastFreq = freq;
   renderStringList();
 }
+
 function addString(a, b) {
   const length = a.distanceTo(b);
   if (length < 0.22) return;
@@ -120,7 +139,7 @@ function addString(a, b) {
   const item = { a: a.clone(), b: b.clone(), length, line, lastNote: noteName(noteFor(length)), lastFreq: noteFor(length) };
   strings.push(item);
   renderStringList();
-  playString(item, 0.45);
+  playString(item, 0.35);
 }
 function renderStringList() {
   document.querySelector('#stringCount').textContent = String(strings.length).padStart(2,'0') + ' СТРУН';
@@ -151,6 +170,7 @@ function pointSegmentDistance(p,a,b) {
 async function startCamera() {
   try {
     ensureAudio();
+    loadGuitar();
     statusEl.textContent = 'Запрашиваем камеру…';
     hintEl.textContent = 'Подтверди разрешение браузера.';
     stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'user' }, width: { ideal: 1280 }, height: { ideal: 720 } }, audio: false });
@@ -182,38 +202,43 @@ function detectHands() {
     lastVideoTime = video.currentTime;
     const result = handLandmarker.detectForVideo(video, performance.now());
     const hands = result.landmarks || [];
-    handState.textContent = hands.length ? hands.length + (hands.length === 1 ? ' РУКА В КАДРЕ' : ' РУКИ В КАДРЕ') : 'РУКИ НЕ ОБНАРУЖЕНЫ';
-    if (hands.length) {
-      const lm = hands[0];
-      const thumb = lm[4], index = lm[8];
-      const pinch = distance(thumb,index) < 0.065;
-      const midpoint = { x: (thumb.x + index.x)/2, y: (thumb.y + index.y)/2 };
-      const world = handToWorld(midpoint);
-      cursor.position.copy(world); cursor.visible = true;
-      if (pinch) {
-        if (!creating) creating = { start: world.clone(), current: world.clone() };
-        creating.current.copy(world);
-        hintEl.textContent = 'Растягивай руку — формируется струна.';
-      } else if (creating) {
-        addString(creating.start, creating.current);
-        creating = null;
-        hintEl.textContent = 'Струна закреплена. Проводи указательным пальцем через неё.';
-      } else {
-        hintEl.textContent = 'Сведи большой и указательный пальцы, чтобы создать струну.';
-        const fingertip = handToWorld(lm[8]);
-        const now = performance.now();
+    const labels = result.handednesses || [];
+    handState.textContent = hands.length ? hands.length + ' РУКИ В КАДРЕ' : 'РУКИ НЕ ОБНАРУЖЕНЫ';
+    const pinches = hands.map((lm, i) => ({
+      lm, label: labels[i]?.[0]?.categoryName || String(i),
+      active: distance(lm[4], lm[8]) < 0.065,
+      point: handToWorld({x:(lm[4].x+lm[8].x)/2,y:(lm[4].y+lm[8].y)/2})
+    }));
+    const left = pinches.find(p => p.label.toLowerCase().includes('left')) || pinches[0];
+    const right = pinches.find(p => p.label.toLowerCase().includes('right')) || pinches[1];
+    if (hands.length >= 2 && left && right && left.active && right.active) {
+      cursor.position.copy(left.point); cursor.visible = true;
+      creating = { start:left.point.clone(), current:right.point.clone(), both:true };
+      hintEl.textContent = 'Отлично! Разводи руки — растягивай струну.';
+    } else if (creating?.both) {
+      if (hands.length >= 2 && left && right) addString(left.point, right.point);
+      else addString(creating.start, creating.current);
+      creating = null;
+      hintEl.textContent = 'Струна закреплена. Щипни её пальцем, чтобы играть.';
+    } else if (hands.length) {
+      cursor.position.copy(handToWorld(hands[0][8])); cursor.visible = true;
+      hintEl.textContent = hands.length < 2
+        ? 'Для создания струны нужны ДВЕ руки. Возьми струну двумя парами пальцев.'
+        : 'Зажми большой и указательный пальцы обеих рук одновременно.';
+      const now = performance.now();
+      for (const p of pinches) {
+        const fingertip = handToWorld(p.lm[8]);
         for (const s of strings) {
-          if (pointSegmentDistance(fingertip, s.a, s.b) < 0.16 && now - lastPluck > 180) {
-            lastPluck = now; playString(s, 0.8); break;
+          if (pointSegmentDistance(fingertip, s.a, s.b) < 0.17 && now - lastPluck > 180) {
+            lastPluck = now; playString(s, 0.85); break;
           }
         }
       }
-    } else {
-      cursor.visible = false;
-    }
+    } else cursor.visible = false;
   }
   requestAnimationFrame(detectHands);
 }
+
 document.querySelector('#cameraBtn').addEventListener('click', startCamera);
 document.querySelector('#clearBtn').addEventListener('click', () => {
   for (const s of strings) { scene.remove(s.line); s.line.geometry.dispose(); s.line.material.dispose(); }
@@ -240,5 +265,17 @@ function animate() {
 }
 camera3d.aspect = sceneRoot.clientWidth / sceneRoot.clientHeight;
 camera3d.updateProjectionMatrix();
+// Шесть заранее установленных струн — инструмент готов сразу после открытия.
+for (let i = 0; i < 6; i++) {
+  const y = 2.0 - i * 0.8;
+  const a = new THREE.Vector3(-3.15, y, 0);
+  const b = new THREE.Vector3(3.15, y, 0);
+  const g = new THREE.BufferGeometry().setFromPoints([a,b]);
+  const m = new THREE.LineBasicMaterial({color:0x62d9ff,transparent:true,opacity:0.88});
+  const line = new THREE.Line(g,m);
+  scene.add(line);
+  const item = {a,b,length:a.distanceTo(b),line,lastNote:'—',lastFreq:0};
+  strings.push(item);
+}
 renderStringList();
 animate();
