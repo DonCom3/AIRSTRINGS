@@ -276,3 +276,51 @@ function detectHands() {
   requestAnimationFrame(detectHands);
 }
 
+document.querySelector('#cameraBtn').addEventListener('click', startCamera);
+document.querySelector('#clearBtn').addEventListener('click', () => {
+  for (const s of strings) { scene.remove(s.label); scene.remove(s.line); s.line.geometry.dispose(); s.line.material.dispose(); s.label?.material?.map?.dispose(); s.label?.material?.dispose(); }
+  strings.length = 0; renderStringList();
+});
+window.addEventListener('resize', () => {
+  const w = sceneRoot.clientWidth, h = sceneRoot.clientHeight;
+  camera3d.aspect = w / h; camera3d.updateProjectionMatrix(); renderer.setSize(w,h);
+});
+function animate() {
+  requestAnimationFrame(animate);
+  if (creating) {
+    const points = [creating.start, creating.current];
+    if (!window.previewLine) {
+      const g = new THREE.BufferGeometry().setFromPoints(points);
+      window.previewLine = new THREE.Line(g, new THREE.LineBasicMaterial({ color: 0xffd58a, linewidth: 2 }));
+      scene.add(window.previewLine);
+    } else window.previewLine.geometry.setFromPoints(points);
+  } else if (window.previewLine) {
+    scene.remove(window.previewLine); window.previewLine.geometry.dispose(); window.previewLine.material.dispose(); window.previewLine = null;
+  }
+  renderer.render(scene, camera3d);
+}
+camera3d.aspect = sceneRoot.clientWidth / sceneRoot.clientHeight;
+camera3d.updateProjectionMatrix();
+// Шесть заранее установленных струн с разной длиной и разными нотами.
+for (let i = 0; i < 6; i++) {
+  const y = 2.0 - i * 0.8;
+  const length = 3.0 + i * 0.52;
+  const a = new THREE.Vector3(-length, y, 0), b = new THREE.Vector3(length, y, 0);
+  const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints([a,b]),new THREE.LineBasicMaterial({color:0x62d9ff,transparent:true,opacity:.92}));
+  scene.add(line);
+  const freq = noteFor(a.distanceTo(b)), note = noteName(freq);
+  const label = makeNoteLabel(note); label.position.set(0,y+.18,.08); scene.add(label);
+  strings.push({a,b,length:a.distanceTo(b),line,label,lastNote:note,lastFreq:freq});
+}
+document.querySelector('#tuning').addEventListener('change',()=>{
+  strings.forEach(s=>{
+    s.lastFreq=noteFor(s.length); s.lastNote=noteName(s.lastFreq);
+    s.label.material.map.dispose(); s.label.material.dispose();
+    s.label=makeNoteLabel(s.lastNote);
+    s.label.position.copy(s.a.clone().add(s.b).multiplyScalar(.5)).add(new THREE.Vector3(0,.18,.08));
+    scene.add(s.label);
+  });
+  renderStringList();
+});
+renderStringList();
+animate();
