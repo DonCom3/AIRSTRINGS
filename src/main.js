@@ -98,7 +98,7 @@ function ensureAudio() {
 }
 function noteFor(length) {
   const base = baseNotes[document.querySelector('#tuning').value] || 110;
-  return THREE.MathUtils.clamp(base * Math.pow(2, (6.3 - length) / 2.2), 55, 880);
+  return THREE.MathUtils.clamp(base * Math.pow(2, (6.3 - length) / 3.0), 40, 880);
 }
 function noteName(freq) {
   const names = ['C','C#','D','D#','E','F','F#','G','G#','A','A#','B'];
@@ -304,7 +304,7 @@ camera3d.updateProjectionMatrix();
 // Шесть заранее установленных струн с разной длиной и разными нотами.
 for (let i = 0; i < 6; i++) {
   const y = 2.0 - i * 0.8;
-  const length = 3.0 + i * 0.52;
+  const length = 2.4 + i * 0.3;
   const a = new THREE.Vector3(-length, y, 0), b = new THREE.Vector3(length, y, 0);
   const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints([a,b]),new THREE.LineBasicMaterial({color:0x62d9ff,transparent:true,opacity:.92}));
   scene.add(line);
