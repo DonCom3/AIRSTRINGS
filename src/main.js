@@ -10,7 +10,7 @@ app.innerHTML = `
   <main>
     <section class="intro">
       <div><div class="eyebrow">ЖЕСТЫ · ПРОСТРАНСТВО · ЗВУК</div><h1>Играй в <em>воздухе.</em></h1><p>Две руки создают струну. Пальцы играют на настоящем гитарном тембре.</p></div>
-      <div class="status-card"><span class="status-label">КАМЕРА И РАСПОЗНАВАНИЕ</span><strong id="status">Ожидает запуска</strong><small id="hint">Разреши доступ к камере, чтобы начать.</small></div>
+      <div class="status-card"><span class="status-label">РАСПОЗНАВАНИЕ РУК</span><strong id="status">Ожидает запуска</strong><small id="hint">Включи камеру и покажи обе руки.</small><div id="handHud" class="hand-hud"><span id="leftHand">ЛЕВАЯ РУКА · —</span><span id="rightHand">ПРАВАЯ РУКА · —</span></div></div>
     </section>
     <section class="workspace">
       <div class="scene-wrap">
@@ -60,6 +60,19 @@ grid.rotation.x = Math.PI / 2; grid.position.z = -2.2; scene.add(grid);
 const cursor = new THREE.Mesh(new THREE.SphereGeometry(0.075, 16, 16), new THREE.MeshBasicMaterial({ color: 0xffd58a }));
 cursor.visible = false; scene.add(cursor);
 const strings = [];
+const handVisuals = [0,1].map(() => {
+  const group = new THREE.Group();
+  const joints = Array.from({length:21}, () => {
+    const mesh = new THREE.Mesh(new THREE.SphereGeometry(0.055,10,10),new THREE.MeshBasicMaterial({color:0x62d9ff}));
+    group.add(mesh); return mesh;
+  });
+  const bonePairs = [[0,1],[1,2],[2,3],[3,4],[0,5],[5,6],[6,7],[7,8],[5,9],[9,10],[10,11],[11,12],[9,13],[13,14],[14,15],[15,16],[13,17],[17,18],[18,19],[19,20],[0,17]];
+  const bones = bonePairs.map(() => {
+    const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(),new THREE.Vector3()]),new THREE.LineBasicMaterial({color:0x62d9ff,transparent:true,opacity:.85}));
+    group.add(line); return line;
+  });
+  group.visible=false; scene.add(group); return {group,joints,bones,bonePairs};
+});
 const baseNotes = { E2: 82.41, A2: 110, D3: 146.83, G3: 196, B3: 246.94, E4: 329.63 };
 let audioContext;
 let guitarInstrument = null;
@@ -89,7 +102,7 @@ function noteFor(length) {
   return base * Math.pow(1.75 / normalized, 1.15);
 }
 function noteName(freq) {
-  const names = ['До','До♯','Ре','Ре♯','Ми','Фа','Фа♯','Соль','Соль♯','Ля','Ля♯','Си'];
+  const names = ['C','C#','D','D#','E','F','F#','G','G#','A','A#','B'];
   const midi = Math.round(69 + 12 * Math.log2(freq / 440));
   return names[(midi % 12 + 12) % 12] + (Math.floor(midi / 12) - 1);
 }
@@ -129,6 +142,22 @@ function playString(item, velocity = 0.8) {
   renderStringList();
 }
 
+function makeNoteLabel(note) {
+  const canvas=document.createElement('canvas'); canvas.width=256; canvas.height=128;
+  const ctx=canvas.getContext('2d'); ctx.fillStyle='rgba(4,12,24,.82)'; ctx.strokeStyle='#62d9ff'; ctx.lineWidth=5;
+  ctx.beginPath(); ctx.roundRect(8,8,240,112,22); ctx.fill(); ctx.stroke();
+  ctx.fillStyle='#eafaff'; ctx.font='bold 54px Arial'; ctx.textAlign='center'; ctx.textBaseline='middle'; ctx.fillText(note,128,64);
+  const texture=new THREE.CanvasTexture(canvas); const material=new THREE.SpriteMaterial({map:texture,transparent:true,depthTest:false});
+  const sprite=new THREE.Sprite(material); sprite.scale.set(.72,.36,1); return sprite;
+}
+function updateHandVisual(index, landmarks, active) {
+  const visual=handVisuals[index]; if(!visual) return;
+  visual.group.visible=!!active;
+  if(!active) return;
+  const pts=landmarks.map(p=>handToWorld(p));
+  visual.joints.forEach((m,i)=>{m.position.copy(pts[i]);m.material.color.set(i===4||i===8?0xffd58a:0x62d9ff);});
+  visual.bones.forEach((line,i)=>line.geometry.setFromPoints([pts[visual.bonePairs[i][0]],pts[visual.bonePairs[i][1]]]));
+}
 function addString(a, b) {
   const length = a.distanceTo(b);
   if (length < 0.22) return;
@@ -136,7 +165,8 @@ function addString(a, b) {
   const material = new THREE.LineBasicMaterial({ color: 0x62d9ff, transparent: true, opacity: 0.95 });
   const line = new THREE.Line(geometry, material);
   scene.add(line);
-  const item = { a: a.clone(), b: b.clone(), length, line, lastNote: noteName(noteFor(length)), lastFreq: noteFor(length) };
+  const item = { a: a.clone(), b: b.clone(), length, line, lastNote: noteName(noteFor(length)), lastFreq: noteFor(length), label: makeNoteLabel(noteName(noteFor(length))) };
+  item.label.position.copy(a.clone().add(b).multiplyScalar(.5)).add(new THREE.Vector3(0,.18,.08)); scene.add(item.label);
   strings.push(item);
   renderStringList();
   playString(item, 0.35);
@@ -144,17 +174,17 @@ function addString(a, b) {
 function renderStringList() {
   document.querySelector('#stringCount').textContent = String(strings.length).padStart(2,'0') + ' СТРУН';
   const root = document.querySelector('#strings');
-  if (!strings.length) { root.innerHTML = '<div class="empty">Пока нет струн.<br>Создай первую жестом.</div>'; return; }
+  if (!strings.length) { root.innerHTML = '<div class="empty">Нет струн</div>'; return; }
   root.innerHTML = '';
   strings.forEach((s, i) => {
     const row = document.createElement('div'); row.className = 'string-row';
     const swatch = document.createElement('span'); swatch.className = 'string-swatch';
     const info = document.createElement('div'); info.className = 'string-info';
-    const name = document.createElement('strong'); name.textContent = 'Струна ' + (i + 1);
+    const name = document.createElement('strong'); name.textContent = s.lastNote || ('Струна ' + (i + 1));
     const meta = document.createElement('small'); meta.textContent = s.lastNote + ' · ' + s.lastFreq.toFixed(1) + ' Гц';
     info.append(name, meta);
     const del = document.createElement('button'); del.className = 'delete-string'; del.textContent = '×'; del.title = 'Удалить струну';
-    del.addEventListener('click', () => { scene.remove(s.line); s.line.geometry.dispose(); s.line.material.dispose(); strings.splice(i,1); renderStringList(); });
+    del.addEventListener('click', () => { scene.remove(s.label); s.label?.material?.map?.dispose(); s.label?.material?.dispose(); scene.remove(s.line); s.line.geometry.dispose(); s.line.material.dispose(); strings.splice(i,1); renderStringList(); });
     row.append(swatch, info, del); root.append(row);
   });
 }
@@ -196,6 +226,7 @@ async function startCamera() {
     hintEl.textContent = error?.message || 'Проверь разрешение камеры и подключение к интернету.';
   }
 }
+let previousTips = [null,null];
 function detectHands() {
   if (!tracking || !handLandmarker) return;
   if (video.currentTime !== lastVideoTime) {
@@ -204,78 +235,45 @@ function detectHands() {
     const hands = result.landmarks || [];
     const labels = result.handednesses || [];
     handState.textContent = hands.length ? hands.length + ' РУКИ В КАДРЕ' : 'РУКИ НЕ ОБНАРУЖЕНЫ';
-    const pinches = hands.map((lm, i) => ({
-      lm, label: labels[i]?.[0]?.categoryName || String(i),
-      active: distance(lm[4], lm[8]) < 0.065,
+    const pinches = hands.map((lm,i) => ({
+      lm, label: labels[i]?.[0]?.categoryName || (i===0?'Left':'Right'),
+      active: distance(lm[4],lm[8]) < .075,
       point: handToWorld({x:(lm[4].x+lm[8].x)/2,y:(lm[4].y+lm[8].y)/2})
     }));
-    const left = pinches.find(p => p.label.toLowerCase().includes('left')) || pinches[0];
-    const right = pinches.find(p => p.label.toLowerCase().includes('right')) || pinches[1];
-    if (hands.length >= 2 && left && right && left.active && right.active) {
-      cursor.position.copy(left.point); cursor.visible = true;
-      creating = { start:left.point.clone(), current:right.point.clone(), both:true };
-      hintEl.textContent = 'Отлично! Разводи руки — растягивай струну.';
-    } else if (creating?.both) {
-      if (hands.length >= 2 && left && right) addString(left.point, right.point);
-      else addString(creating.start, creating.current);
-      creating = null;
-      hintEl.textContent = 'Струна закреплена. Щипни её пальцем, чтобы играть.';
-    } else if (hands.length) {
-      cursor.position.copy(handToWorld(hands[0][8])); cursor.visible = true;
-      hintEl.textContent = hands.length < 2
-        ? 'Для создания струны нужны ДВЕ руки. Возьми струну двумя парами пальцев.'
-        : 'Зажми большой и указательный пальцы обеих рук одновременно.';
-      const now = performance.now();
-      for (const p of pinches) {
-        const fingertip = handToWorld(p.lm[8]);
-        for (const s of strings) {
-          if (pointSegmentDistance(fingertip, s.a, s.b) < 0.17 && now - lastPluck > 180) {
-            lastPluck = now; playString(s, 0.85); break;
+    pinches.forEach((p,i)=>updateHandVisual(i,p.lm,true));
+    for(let i=hands.length;i<2;i++) updateHandVisual(i,null,false);
+    const left=pinches.find(p=>p.label.toLowerCase().includes('left'))||pinches[0];
+    const right=pinches.find(p=>p.label.toLowerCase().includes('right'))||pinches[1];
+    const leftHud=document.querySelector('#leftHand'), rightHud=document.querySelector('#rightHand');
+    const setHud=(el,p)=>{el.classList.toggle('seen',!!p);el.classList.toggle('pinching',!!p?.active);el.textContent=(el===leftHud?'ЛЕВАЯ':'ПРАВАЯ')+' РУКА · '+(!p?'НЕ ВИДНА':p.active?'ЗАХВАТ':'РАСПОЗНАНА');};
+    setHud(leftHud,left); setHud(rightHud,right);
+    if(hands.length>=2&&left&&right&&left.active&&right.active){
+      creating={start:left.point.clone(),current:right.point.clone(),both:true};
+      cursor.position.copy(left.point);cursor.visible=true;
+      hintEl.textContent='Обе руки распознаны. Разводи пальцы — струна появится между ними.';
+    } else if(creating?.both) {
+      // Закрепляем только после отпускания захвата; последние координаты двух рук сохраняются.
+      addString(creating.start,creating.current); creating=null;
+      hintEl.textContent='Струна закреплена. Проводи пальцем поперёк неё.';
+    } else if(hands.length) {
+      cursor.position.copy(handToWorld(hands[0][8]));cursor.visible=true;
+      hintEl.textContent=hands.length<2?'Подними вторую руку — для создания нужны обе.':'Зажми большой и указательный пальцы обеих рук одновременно.';
+      const now=performance.now();
+      pinches.forEach((p,i)=>{
+        const tip=handToWorld(p.lm[8]), prev=previousTips[i];
+        if(prev && !p.active && tip.distanceTo(prev)>.035){
+          for(const s of strings){
+            const near=Math.min(pointSegmentDistance(tip,s.a,s.b),pointSegmentDistance(prev,s.a,s.b));
+            if(near<.22 && now-lastPluck>130){lastPluck=now;playString(s,.9);s.line.material.color.set(0xffd58a);setTimeout(()=>s.line.material.color.set(0x62d9ff),130);break;}
           }
         }
-      }
-    } else cursor.visible = false;
+        previousTips[i]=tip;
+      });
+    } else {
+      cursor.visible=false; previousTips=[null,null];
+      hintEl.textContent='Покажи обе руки в кадре — появятся индикаторы распознавания.';
+    }
   }
   requestAnimationFrame(detectHands);
 }
 
-document.querySelector('#cameraBtn').addEventListener('click', startCamera);
-document.querySelector('#clearBtn').addEventListener('click', () => {
-  for (const s of strings) { scene.remove(s.line); s.line.geometry.dispose(); s.line.material.dispose(); }
-  strings.length = 0; renderStringList();
-});
-window.addEventListener('resize', () => {
-  const w = sceneRoot.clientWidth, h = sceneRoot.clientHeight;
-  camera3d.aspect = w / h; camera3d.updateProjectionMatrix(); renderer.setSize(w,h);
-});
-function animate() {
-  requestAnimationFrame(animate);
-  if (creating) {
-    // Temporary preview: the final string is fixed in world coordinates on release.
-    const points = [creating.start, creating.current];
-    if (!window.previewLine) {
-      const g = new THREE.BufferGeometry().setFromPoints(points);
-      window.previewLine = new THREE.Line(g, new THREE.LineBasicMaterial({ color: 0xffd58a, linewidth: 2 }));
-      scene.add(window.previewLine);
-    } else window.previewLine.geometry.setFromPoints(points);
-  } else if (window.previewLine) {
-    scene.remove(window.previewLine); window.previewLine.geometry.dispose(); window.previewLine.material.dispose(); window.previewLine = null;
-  }
-  renderer.render(scene, camera3d);
-}
-camera3d.aspect = sceneRoot.clientWidth / sceneRoot.clientHeight;
-camera3d.updateProjectionMatrix();
-// Шесть заранее установленных струн — инструмент готов сразу после открытия.
-for (let i = 0; i < 6; i++) {
-  const y = 2.0 - i * 0.8;
-  const a = new THREE.Vector3(-3.15, y, 0);
-  const b = new THREE.Vector3(3.15, y, 0);
-  const g = new THREE.BufferGeometry().setFromPoints([a,b]);
-  const m = new THREE.LineBasicMaterial({color:0x62d9ff,transparent:true,opacity:0.88});
-  const line = new THREE.Line(g,m);
-  scene.add(line);
-  const item = {a,b,length:a.distanceTo(b),line,lastNote:'—',lastFreq:0};
-  strings.push(item);
-}
-renderStringList();
-animate();
