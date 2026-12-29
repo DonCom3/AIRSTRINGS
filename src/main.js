@@ -5,6 +5,19 @@ app.innerHTML = `
   <header class="topbar">
     <a class="brand" href="#"><span class="brand-mark">A</span><span>AIR<span class="brand-light">STRINGS</span></span></a>
     <div class="top-meta"><span class="live-dot"></span> ВИРТУАЛЬНАЯ ЛАБОРАТОРИЯ ЗВУКА</div>
+    <select id="instrumentSelect" class="instrument-select" aria-label="Выбор инструмента">
+      <option value="acoustic_guitar_steel">Гитара · стальная</option>
+      <option value="acoustic_guitar_nylon">Гитара · нейлоновая</option>
+      <option value="acoustic_grand_piano">Фортепиано</option>
+      <option value="electric_piano_1">Электропиано</option>
+      <option value="electric_guitar_clean">Электрогитара</option>
+      <option value="violin">Скрипка</option>
+      <option value="cello">Виолончель</option>
+      <option value="flute">Флейта</option>
+      <option value="trumpet">Труба</option>
+      <option value="alto_sax">Альт-саксофон</option>
+      <option value="drums">Ударные</option>
+    </select>
     <button id="cameraBtn" class="primary">Включить камеру</button>
   </header>
   <main>
@@ -75,8 +88,14 @@ const handVisuals = [0,1].map(() => {
 });
 const baseNotes = { E2: 82.41, A2: 110, D3: 146.83, G3: 196, B3: 246.94, E4: 329.63 };
 let audioContext;
-let guitarInstrument = null;
-let guitarLoading = false;
+let soundfontModule = null;
+const loadedInstruments = new Map();
+let selectedInstrument = 'acoustic_guitar_steel';
+let instrumentLoading = false;
+const drumPads = [];
+const drumNotes = [36,38,42,46,45,49,51,39];
+const drumNames = ['БАС-БАРАБАН','МАЛЫЙ','ЗАКРЫТЫЙ ХЭТ','ОТКРЫТЫЙ ХЭТ','ТОМ','КРАШ','РАЙД','ХЛОПОК'];
+let lastFingerPoints = new Map();
 let handLandmarker;
 let stream;
 let tracking = false;
@@ -159,6 +178,12 @@ function drawTrackingOverlay(hands=[], pinches=[]) {
     overlayCtx.beginPath(); overlayCtx.roundRect(mx-25,my-17,50,27,8); overlayCtx.fill(); overlayCtx.stroke();
     overlayCtx.fillStyle='#eafaff'; overlayCtx.font='bold 14px Arial'; overlayCtx.textAlign='center'; overlayCtx.textBaseline='middle'; overlayCtx.fillText(s.lastNote||'E',mx,my-3);
   });
+  drumPads.forEach(p=>{
+    overlayCtx.beginPath(); overlayCtx.arc(p.x,p.y,p.r,0,Math.PI*2);
+    overlayCtx.fillStyle='rgba(12,24,44,.48)'; overlayCtx.fill();
+    overlayCtx.lineWidth=4; overlayCtx.strokeStyle='#ffbd68'; overlayCtx.shadowColor='#ff9f43'; overlayCtx.shadowBlur=15; overlayCtx.stroke(); overlayCtx.shadowBlur=0;
+    overlayCtx.fillStyle='#fff0d7'; overlayCtx.font='bold 11px Arial'; overlayCtx.textAlign='center'; overlayCtx.textBaseline='middle'; overlayCtx.fillText(p.name,p.x,p.y);
+  });
 }
 resizeTrackingOverlay();
 
@@ -175,40 +200,60 @@ function noteName(freq) {
   const midi = Math.round(69 + 12 * Math.log2(freq / 440));
   return names[(midi % 12 + 12) % 12] + (Math.floor(midi / 12) - 1);
 }
-async function loadGuitar() {
-  if (guitarInstrument || guitarLoading) return;
-  guitarLoading = true;
+async function loadInstrument(name=selectedInstrument) {
+  if(name==='drums') name='percussion';
+  if(loadedInstruments.has(name)) return loadedInstruments.get(name);
+  if(instrumentLoading) {
+    while(instrumentLoading) await new Promise(resolve=>setTimeout(resolve,80));
+    if(loadedInstruments.has(name)) return loadedInstruments.get(name);
+  }
+  instrumentLoading=true;
   try {
-    const sf = await import('https://cdn.jsdelivr.net/npm/soundfont-player@0.12.0/+esm');
-    guitarInstrument = await sf.instrument(audioContext, 'acoustic_guitar_steel', {
-      soundfont: 'MusyngKite', format: 'mp3'
-    });
-    hintEl.textContent = 'Акустическая гитара загружена. Играй!';
-  } catch (e) {
-    console.warn('Не удалось загрузить библиотеку гитары, включён резервный звук', e);
-  } finally { guitarLoading = false; }
+    if(!soundfontModule) soundfontModule=await import('https://cdn.jsdelivr.net/npm/soundfont-player@0.12.0/+esm');
+    const instrument=await soundfontModule.instrument(audioContext,name,{soundfont:'MusyngKite',format:'mp3'});
+    loadedInstruments.set(name,instrument);
+    return instrument;
+  } finally { instrumentLoading=false; }
 }
-function playString(item, velocity = 0.8) {
+async function loadSelectedInstrument() {
+  try {
+    const name=selectedInstrument==='drums'?'percussion':selectedInstrument;
+    await loadInstrument(name);
+    hintEl.textContent=selectedInstrument==='drums'?'Набор ударных загружен. Создавай круглые пэды и стучи по ним.':'Звуковые сэмплы инструмента загружены.';
+  } catch(error) {
+    console.error('Soundfont load failed:',error);
+    hintEl.textContent='Не удалось загрузить сэмплы. Проверь интернет-соединение.';
+  }
+}
+async function playString(item, velocity = 0.8) {
   ensureAudio();
   const freq = noteFor(item.length);
   const midi = Math.round(69 + 12 * Math.log2(freq / 440));
-  if (guitarInstrument) {
-    guitarInstrument.play(midi, audioContext.currentTime, { gain: Math.min(1, velocity), duration: 2.8 });
-  } else {
-    const now = audioContext.currentTime;
-    const osc = audioContext.createOscillator();
-    const gain = audioContext.createGain();
-    const body = audioContext.createBiquadFilter();
-    osc.type = 'triangle'; osc.frequency.setValueAtTime(freq, now);
-    body.type = 'lowpass'; body.frequency.setValueAtTime(1900, now);
-    gain.gain.setValueAtTime(0.0001, now);
-    gain.gain.exponentialRampToValueAtTime(Math.max(0.015, velocity * 0.16), now + 0.006);
-    gain.gain.exponentialRampToValueAtTime(0.0001, now + 1.25);
-    osc.connect(body); body.connect(gain); gain.connect(audioContext.destination);
-    osc.start(now); osc.stop(now + 1.3);
+  try {
+    const instrument=await loadInstrument(selectedInstrument);
+    instrument.play(midi,audioContext.currentTime,{gain:Math.min(1,velocity),duration:2.8});
+    item.lastNote=noteName(freq); item.lastFreq=freq;
+    renderStringList();
+  } catch(error) {
+    console.error('Instrument sample unavailable:',error);
+    hintEl.textContent='Сэмплы инструмента не загрузились — звук не подменяется синтезатором.';
   }
-  item.lastNote = noteName(freq); item.lastFreq = freq;
-  renderStringList();
+}
+async function playDrum(pad,velocity=.9) {
+  ensureAudio();
+  try {
+    const kit=await loadInstrument('percussion');
+    kit.play(pad.note,audioContext.currentTime,{gain:Math.min(1,velocity),duration:1.6});
+    pad.lastHit=performance.now();
+  } catch(error) {
+    console.error('Drum samples unavailable:',error);
+    hintEl.textContent='Не удалось загрузить сэмплы ударных.';
+  }
+}
+function createDrumPad(center,radius) {
+  const index=drumPads.length%drumNotes.length;
+  drumPads.push({x:center.x,y:center.y,r:Math.max(28,Math.min(105,radius)),note:drumNotes[index],name:drumNames[index],lastHit:0});
+  hintEl.textContent='Круглый пэд создан: коснись его кончиком пальца.';
 }
 
 function makeNoteLabel(note) {
@@ -278,6 +323,11 @@ function handToWorld(point) {
   return camera3d.position.clone().add(ray.multiplyScalar(distanceToPlane));
 }
 function distance(a,b) { return Math.hypot(a.x-b.x, a.y-b.y); }
+function pointToSegment2D(p,a,b) {
+  const dx=b.x-a.x,dy=b.y-a.y;
+  const t=Math.max(0,Math.min(1,((p.x-a.x)*dx+(p.y-a.y)*dy)/Math.max(dx*dx+dy*dy,.001)));
+  return Math.hypot(p.x-(a.x+t*dx),p.y-(a.y+t*dy));
+}
 function pointSegmentDistance(p,a,b) {
   const ab = b.clone().sub(a); const ap = p.clone().sub(a);
   const t = THREE.MathUtils.clamp(ap.dot(ab) / Math.max(ab.lengthSq(), 0.0001), 0, 1);
@@ -286,7 +336,7 @@ function pointSegmentDistance(p,a,b) {
 async function startCamera() {
   try {
     ensureAudio();
-    loadGuitar();
+    loadSelectedInstrument();
     statusEl.textContent = 'Запрашиваем камеру…';
     hintEl.textContent = 'Подтверди разрешение браузера.';
     stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'user' }, width: { ideal: 1280 }, height: { ideal: 720 } }, audio: false });
@@ -338,29 +388,51 @@ function detectHands() {
     setHud(leftHud,left); setHud(rightHud,right);
     if(hands.length>=2&&left&&right&&left.active&&right.active){
       if(!creating) creating={start:left.point.clone(),current:right.point.clone(),screenStart:{...left.screenPoint},screenCurrent:{...right.screenPoint},both:true};
-      creating.start.copy(left.point);
-      creating.current.copy(right.point);
-      creating.screenStart={...left.screenPoint};
-      creating.screenCurrent={...right.screenPoint};
+      creating.start.copy(left.point); creating.current.copy(right.point);
+      creating.screenStart={...left.screenPoint}; creating.screenCurrent={...right.screenPoint};
       cursor.position.copy(left.point);cursor.visible=true;
-      hintEl.textContent='Обе руки распознаны. Разводи пальцы — струна появится между ними.';
+      hintEl.textContent=selectedInstrument==='drums'?'Разводи руки: круглый пэд появится между ними.':'Разводи руки: струна появится между пальцами.';
     } else if(creating?.both) {
-      // Отпускание любого захвата завершает создание; координаты сохраняются из последнего кадра с двумя руками.
-      addString(creating.start,creating.current,creating.screenStart,creating.screenCurrent); creating=null;
-      hintEl.textContent='Струна закреплена. Проводи пальцем поперёк неё.';
+      if(selectedInstrument==='drums'){
+        const dx=creating.screenCurrent.x-creating.screenStart.x,dy=creating.screenCurrent.y-creating.screenStart.y;
+        createDrumPad({x:(creating.screenStart.x+creating.screenCurrent.x)/2,y:(creating.screenStart.y+creating.screenCurrent.y)/2},Math.hypot(dx,dy)/2);
+      } else {
+        addString(creating.start,creating.current,creating.screenStart,creating.screenCurrent);
+      }
+      creating=null;
+      hintEl.textContent=selectedInstrument==='drums'?'Пэд закреплён. Ударяй кончиком пальца по кругу.':'Струна закреплена. Проводи пальцем поперёк неё.';
     } else if(hands.length) {
       cursor.position.copy(handToWorld(hands[0][8]));cursor.visible=true;
       hintEl.textContent=hands.length<2?'Подними вторую руку — для создания нужны обе.':'Зажми большой и указательный пальцы обеих рук одновременно.';
       const now=performance.now();
       pinches.forEach((p,i)=>{
-        const tip=handToWorld(p.lm[8]), prev=previousTips[i];
-        if(prev && !p.active && tip.distanceTo(prev)>.035){
-          for(const s of strings){
-            const near=Math.min(pointSegmentDistance(tip,s.a,s.b),pointSegmentDistance(prev,s.a,s.b));
-            if(near<.22 && now-lastPluck>130){lastPluck=now;playString(s,.9);s.line.material.color.set(0xffd58a);setTimeout(()=>s.line.material.color.set(0x62d9ff),130);break;}
+        [4,8,12,16,20].forEach((fingerIndex)=>{
+          const tip=landmarkToScreen(p.lm[fingerIndex]);
+          const key=i+':'+fingerIndex;
+          const prev=lastFingerPoints.get(key);
+          const speed=prev?Math.hypot(tip.x-prev.x,tip.y-prev.y):0;
+          if(prev&&speed>5&&!p.active){
+            if(selectedInstrument==='drums'){
+              drumPads.forEach(pad=>{
+                const inside=Math.hypot(tip.x-pad.x,tip.y-pad.y)<pad.r;
+                const wasInside=Math.hypot(prev.x-pad.x,prev.y-pad.y)<pad.r;
+                if(inside&&!wasInside&&now-(pad.lastHit||0)>110) playDrum(pad,Math.min(1,.45+speed/35));
+              });
+            } else {
+              strings.forEach(s=>{
+                if(!s.screenA||!s.screenB||now-(s.lastHit||0)<90)return;
+                const d0=pointToSegment2D(prev,s.screenA,s.screenB);
+                const d1=pointToSegment2D(tip,s.screenA,s.screenB);
+                const crossed=(d0<=15||d1<=15)&&((prev.x-s.screenA.x)*(tip.y-prev.y)-(prev.y-s.screenA.y)*(tip.x-prev.x))!==0;
+                if(crossed&&Math.min(d0,d1)<19){
+                  s.lastHit=now; playString(s,Math.min(1,.35+speed/45));
+                  s.line.material.color.set(0xffd58a);setTimeout(()=>s.line.material.color.set(0x62d9ff),130);
+                }
+              });
+            }
           }
-        }
-        previousTips[i]=tip;
+          lastFingerPoints.set(key,tip);
+        });
       });
     } else {
       drawTrackingOverlay([],[]);
@@ -372,9 +444,19 @@ function detectHands() {
 }
 
 document.querySelector('#cameraBtn').addEventListener('click', startCamera);
+document.querySelector('#instrumentSelect').addEventListener('change',async e=>{
+  selectedInstrument=e.target.value;
+  lastFingerPoints.clear();
+  if(selectedInstrument==='drums'){
+    hintEl.textContent='Режим ударных: захвати две точки пальцами и разведи их, чтобы создать круглый пэд.';
+  } else {
+    hintEl.textContent='Загружаю сэмплы выбранного инструмента…';
+    if(audioContext) await loadSelectedInstrument();
+  }
+});
 document.querySelector('#clearBtn').addEventListener('click', () => {
   for (const s of strings) { scene.remove(s.label); scene.remove(s.line); s.line.geometry.dispose(); s.line.material.dispose(); s.label?.material?.map?.dispose(); s.label?.material?.dispose(); }
-  strings.length = 0; renderStringList();
+  strings.length = 0; drumPads.length=0; renderStringList(); drawTrackingOverlay([],[]);
 });
 window.addEventListener('resize', () => {
   resizeTrackingOverlay();
