@@ -20,6 +20,16 @@ app.innerHTML = `
     </select>
     <button id="cameraBtn" class="primary">Включить камеру</button>
   </header>
+  <nav id="transport" class="transport" aria-label="Музыкальная панель">
+    <button id="recordBtn" class="transport-btn">● Запись</button>
+    <button id="playBtn" class="transport-btn">▶ Воспроизвести</button>
+    <button id="stopBtn" class="transport-btn" disabled>■ Стоп</button>
+    <button id="undoBtn" class="transport-btn">↶ Отменить</button>
+    <span class="transport-divider"></span>
+    <button id="metroBtn" class="transport-btn">Метроном</button>
+    <label class="bpm-control">BPM <input id="bpmInput" type="number" min="40" max="220" value="100"></label>
+    <span id="recordStatus" class="record-status">ГОТОВ К ИГРЕ</span>
+  </nav>
   <main>
     <section class="intro">
       <div><div class="eyebrow">ЖЕСТЫ · ПРОСТРАНСТВО · ЗВУК</div><h1>Играй в <em>воздухе.</em></h1><p>Две руки создают струну. Пальцы играют на настоящем гитарном тембре.</p></div>
@@ -94,6 +104,14 @@ const loadedInstruments = new Map();
 let selectedInstrument = 'acoustic_guitar_steel';
 const instrumentPromises = new Map();
 const drumPads = [];
+const undoStack = [];
+let recordedEvents = [];
+let isRecording = false;
+let recordingStartedAt = 0;
+let playbackTimers = [];
+let playbackToken = 0;
+let isPlayback = false;
+let metronomeTimer = null;
 const drumNotes = [36,38,42,46,45,49,51,39];
 const drumNames = ['БАС-БАРАБАН','МАЛЫЙ','ЗАКРЫТЫЙ ХЭТ','ОТКРЫТЫЙ ХЭТ','ТОМ','КРАШ','РАЙД','ХЛОПОК'];
 // soundfont-player не содержит инструмента с именем "percussion".
@@ -271,6 +289,11 @@ async function loadSelectedInstrument() {
     hintEl.textContent='Не удалось загрузить сэмплы. Проверь интернет-соединение.';
   }
 }
+function captureEvent(event) {
+  if (!isRecording || isPlayback) return;
+  recordedEvents.push({...event, time: performance.now()-recordingStartedAt});
+  document.querySelector('#recordStatus').textContent='ЗАПИСАНО: '+recordedEvents.length;
+}
 async function playString(item, velocity = 0.8) {
   const freq = noteFor(item.length);
   const midi = Math.round(69 + 12 * Math.log2(freq / 440));
@@ -279,6 +302,7 @@ async function playString(item, velocity = 0.8) {
     const instrument=await loadInstrument(selectedInstrument);
     await ensureAudio();
     instrument.play(midi,audioContext.currentTime,{gain:Math.min(1,velocity),duration:2.8});
+    captureEvent({type:'string',instrument:selectedInstrument,note:midi,velocity:Math.min(1,velocity)});
     item.lastNote=noteName(freq); item.lastFreq=freq;
     renderStringList();
   } catch(error) {
@@ -295,6 +319,7 @@ async function playDrum(pad,velocity=.9) {
     const sample=await loadInstrument(pad.instrument);
     await ensureAudio();
     sample.play(pad.note,audioContext.currentTime,{gain:Math.min(1,velocity),duration:1.8});
+    captureEvent({type:'drum',instrument:pad.instrument,note:pad.note,velocity:Math.min(1,velocity)});
     hintEl.textContent='Удар: '+pad.name;
   } catch(error) {
     console.error('Drum sample unavailable:',pad.instrument,error);
@@ -303,7 +328,9 @@ async function playDrum(pad,velocity=.9) {
 }
 function createDrumPad(center,radius) {
   const index=drumPads.length%drumNotes.length;
-  drumPads.push({x:center.x,y:center.y,r:Math.max(28,Math.min(105,radius)),note:drumNotes[index],name:drumNames[index],instrument:drumInstruments[index],lastHit:0});
+  const pad={x:center.x,y:center.y,r:Math.max(28,Math.min(105,radius)),note:drumNotes[index],name:drumNames[index],instrument:drumInstruments[index],lastHit:0};
+  drumPads.push(pad);
+  undoStack.push({type:'pad',item:pad});
   hintEl.textContent='Круглый пэд создан: коснись его кончиком пальца.';
 }
 
@@ -380,7 +407,7 @@ function addString(a, b, screenA=null, screenB=null) {
   scene.add(glow,line);
   const item={a:a.clone(),b:b.clone(),screenA:screenA?{...screenA}:null,screenB:screenB?{...screenB}:null,length,line,glow,color,lastNote:noteName(noteFor(length)),lastFreq:noteFor(length),label:makeNoteLabel(noteName(noteFor(length)),hexColor(color))};
   item.label.position.copy(a.clone().add(b).multiplyScalar(.5)).add(new THREE.Vector3(0,.18,.08));scene.add(item.label);
-  strings.push(item);renderStringList();
+  strings.push(item); undoStack.push({type:'string',item}); renderStringList();
 }
 function renderStringList() {
   document.querySelector('#stringCount').textContent = String(strings.length).padStart(2,'0') + ' СТРУН';
@@ -395,7 +422,7 @@ function renderStringList() {
     const meta = document.createElement('small'); meta.textContent = s.lastNote + ' · ' + s.lastFreq.toFixed(1) + ' Гц';
     info.append(name, meta);
     const del = document.createElement('button'); del.className = 'delete-string'; del.textContent = '×'; del.title = 'Удалить струну';
-    del.addEventListener('click', () => { scene.remove(s.label); s.label?.material?.map?.dispose(); s.label?.material?.dispose(); scene.remove(s.line); scene.remove(s.glow); s.line.geometry.dispose(); s.line.material.dispose(); s.glow.geometry.dispose(); s.glow.material.dispose(); strings.splice(i,1); renderStringList(); });
+    del.addEventListener('click', () => { undoStack.splice(0,undoStack.length,...undoStack.filter(entry=>entry.item!==s)); removeString(s); });
     row.append(swatch, info, del); root.append(row);
   });
 }
@@ -491,9 +518,12 @@ function detectInstrumentHits(hands, pinches) {
             const d1=pointToSegment2D(tip,s.screenA,s.screenB);
             if(crossesString2D(prev,tip,s.screenA,s.screenB)&&Math.min(d0,d1)<19) {
               s.lastHit=now;
-              playString(s,Math.min(1,.35+speed/45));
-              s.line.material.color.set(0xffd58a);
-              setTimeout(()=>s.line.material.color.set(0x62d9ff),130);
+              const velocity=Math.min(1,.35+speed/45);
+              playString(s,velocity);
+              const neon=s.color;
+              s.line.material.color.set(0xffffff);
+              s.glow.material.opacity=.58;
+              setTimeout(()=>{if(s.line?.material){s.line.material.color.set(neon);s.glow.material.opacity=.24;}},130);
             }
           });
         }
@@ -641,6 +671,82 @@ function detectHands() {
   requestAnimationFrame(detectHands);
 }
 
+function removeString(item) {
+  const index=strings.indexOf(item);
+  if(index<0)return;
+  strings.splice(index,1);
+  scene.remove(item.label,item.line,item.glow);
+  item.line.geometry.dispose(); item.line.material.dispose();
+  item.glow.geometry.dispose(); item.glow.material.dispose();
+  item.label?.material?.map?.dispose(); item.label?.material?.dispose();
+  renderStringList();
+}
+function undoLast() {
+  const entry=undoStack.pop();
+  if(!entry){hintEl.textContent='Пока нечего отменять.';return;}
+  if(entry.type==='string') removeString(entry.item);
+  else {const i=drumPads.indexOf(entry.item);if(i>=0)drumPads.splice(i,1);}
+  drawTrackingOverlay([],[]);
+  hintEl.textContent='Последнее действие отменено.';
+}
+async function playRecordedEvent(event) {
+  await ensureAudio();
+  const instrument=await loadInstrument(event.instrument);
+  await ensureAudio();
+  instrument.play(event.note,audioContext.currentTime,{gain:event.velocity||.8,duration:event.type==='drum'?1.8:2.8});
+}
+function stopPlayback() {
+  playbackToken++;
+  playbackTimers.forEach(clearTimeout);
+  playbackTimers=[];
+  isPlayback=false;
+  document.querySelector('#stopBtn').disabled=true;
+  document.querySelector('#playBtn').disabled=false;
+  hintEl.textContent='Воспроизведение остановлено.';
+}
+function playRecording() {
+  if(!recordedEvents.length){hintEl.textContent='Сначала запиши исполнение.';return;}
+  stopPlayback();
+  const token=++playbackToken;
+  isPlayback=true;
+  document.querySelector('#stopBtn').disabled=false;
+  document.querySelector('#playBtn').disabled=true;
+  const start=performance.now();
+  recordedEvents.forEach(event=>{
+    const timer=setTimeout(async()=>{
+      if(token!==playbackToken)return;
+      try{await playRecordedEvent(event);}catch(error){console.error('Playback error',error);}
+    },Math.max(0,event.time-(performance.now()-start)));
+    playbackTimers.push(timer);
+  });
+  const end=recordedEvents[recordedEvents.length-1].time+400;
+  playbackTimers.push(setTimeout(()=>{if(token===playbackToken){isPlayback=false;document.querySelector('#stopBtn').disabled=true;document.querySelector('#playBtn').disabled=false;hintEl.textContent='Запись воспроизведена.';}},end));
+  hintEl.textContent='Воспроизведение записи…';
+}
+function toggleMetronome() {
+  const button=document.querySelector('#metroBtn');
+  if(metronomeTimer){clearInterval(metronomeTimer);metronomeTimer=null;button.classList.remove('active');button.textContent='Метроном';return;}
+  const bpm=THREE.MathUtils.clamp(Number(document.querySelector('#bpmInput').value)||100,40,220);
+  document.querySelector('#bpmInput').value=bpm;
+  const tick=()=>{ensureAudio().then(()=>{
+    const osc=audioContext.createOscillator(),gain=audioContext.createGain();
+    osc.frequency.value=880;gain.gain.setValueAtTime(.0001,audioContext.currentTime);
+    gain.gain.exponentialRampToValueAtTime(.18,audioContext.currentTime+.006);
+    gain.gain.exponentialRampToValueAtTime(.0001,audioContext.currentTime+.075);
+    osc.connect(gain);gain.connect(audioContext.destination);osc.start();osc.stop(audioContext.currentTime+.08);
+  }).catch(console.error);};
+  tick();metronomeTimer=setInterval(tick,60000/bpm);
+  button.classList.add('active');button.textContent='Остановить метроном';
+}
+document.querySelector('#recordBtn').addEventListener('click',()=>{
+  if(!isRecording){recordedEvents=[];recordingStartedAt=performance.now();isRecording=true;document.querySelector('#recordBtn').classList.add('recording');document.querySelector('#recordBtn').textContent='■ Завершить';document.querySelector('#recordStatus').textContent='ИДЁТ ЗАПИСЬ';hintEl.textContent='Запись началась. Играй на струнах и ударных.';}
+  else{isRecording=false;document.querySelector('#recordBtn').classList.remove('recording');document.querySelector('#recordBtn').textContent='● Запись';document.querySelector('#recordStatus').textContent='ЗАПИСАНО: '+recordedEvents.length;hintEl.textContent='Запись сохранена в этой сессии.';}
+});
+document.querySelector('#playBtn').addEventListener('click',playRecording);
+document.querySelector('#stopBtn').addEventListener('click',stopPlayback);
+document.querySelector('#undoBtn').addEventListener('click',undoLast);
+document.querySelector('#metroBtn').addEventListener('click',toggleMetronome);
+document.querySelector('#bpmInput').addEventListener('change',()=>{if(metronomeTimer){toggleMetronome();toggleMetronome();}});
 document.querySelector('#cameraBtn').addEventListener('click', startCamera);
 document.querySelector('#instrumentSelect').addEventListener('change',async e=>{
   selectedInstrument=e.target.value;
@@ -671,7 +777,7 @@ document.querySelector('#testSoundBtn').addEventListener('click', async () => {
 });
 document.querySelector('#clearBtn').addEventListener('click', () => {
   for (const s of strings) { scene.remove(s.label); scene.remove(s.line); scene.remove(s.glow); s.line.geometry.dispose(); s.line.material.dispose(); s.glow.geometry.dispose(); s.glow.material.dispose(); s.label?.material?.map?.dispose(); s.label?.material?.dispose(); }
-  strings.length = 0; drumPads.length=0; renderStringList(); drawTrackingOverlay([],[]);
+  strings.length = 0; drumPads.length=0; undoStack.length=0; renderStringList(); drawTrackingOverlay([],[]);
 });
 window.addEventListener('resize', () => {
   resizeTrackingOverlay();
