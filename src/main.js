@@ -104,6 +104,7 @@ let handLandmarker;
 let stream;
 let tracking = false;
 let creating = null;
+let endpointDrag = null;
 let pinchStartFrames = 0;
 let releaseFrames = 0;
 let lastVideoTime = -1;
@@ -385,7 +386,7 @@ function renderStringList() {
   root.innerHTML = '';
   strings.forEach((s, i) => {
     const row = document.createElement('div'); row.className = 'string-row';
-    const swatch = document.createElement('span'); swatch.className = 'string-swatch';
+    const swatch = document.createElement('span'); swatch.className = 'string-swatch'; swatch.style.backgroundColor = hexColor(s.color || 0x62d9ff); swatch.style.boxShadow = '0 0 12px ' + hexColor(s.color || 0x62d9ff);
     const info = document.createElement('div'); info.className = 'string-info';
     const name = document.createElement('strong'); name.textContent = s.lastNote || ('Струна ' + (i + 1));
     const meta = document.createElement('small'); meta.textContent = s.lastNote + ' · ' + s.lastFreq.toFixed(1) + ' Гц';
