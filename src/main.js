@@ -30,6 +30,17 @@ app.innerHTML = `
     <label class="bpm-control">BPM <input id="bpmInput" type="number" min="40" max="220" value="100"></label>
     <span id="recordStatus" class="record-status">ГОТОВ К ИГРЕ</span>
   </nav>
+  <section id="musicPanel" class="music-panel" aria-label="Музыкальные режимы">
+    <div class="music-panel-head"><span>МУЗЫКАЛЬНЫЙ РЕЖИМ</span><button id="musicPanelToggle" type="button" aria-expanded="true">Свернуть</button></div>
+    <div id="musicControls" class="music-controls">
+      <label>Режим<select id="musicMode"><option value="free">Свободная игра</option><option value="scale">Игра по гамме</option><option value="chord">Аккорды</option><option value="learn">Обучение нотам</option></select></label>
+      <label>Тональность<select id="musicKey"><option>C</option><option>C#</option><option>D</option><option>D#</option><option>E</option><option>F</option><option>F#</option><option>G</option><option>G#</option><option>A</option><option>A#</option><option>B</option></select></label>
+      <label id="scaleChoice">Гамма<select id="scaleType"><option value="major">Мажор</option><option value="minor">Минор</option><option value="pentatonic">Пентатоника</option></select></label>
+      <label id="chordChoice" hidden>Аккорд<select id="chordType"><option value="major">Мажор</option><option value="minor">Минор</option><option value="diminished">Уменьшённый</option><option value="sus4">Sus4</option></select></label>
+      <div id="trainingTarget" class="training-target" hidden><small>НАЙДИ ЭТУ НОТУ</small><strong id="targetNote">C</strong><button id="nextTarget" type="button">Другая нота</button></div>
+      <p id="musicHint">Создавай струны и играй свободно.</p>
+    </div>
+  </section>
   <main>
     <section class="intro">
       <div><div class="eyebrow">ЖЕСТЫ · ПРОСТРАНСТВО · ЗВУК</div><h1>Играй в <em>воздухе.</em></h1><p>Две руки создают струну. Пальцы играют на настоящем гитарном тембре.</p></div>
@@ -310,9 +321,52 @@ bindFxControl('reverbMix','reverb','reverbValue');
 bindFxControl('delayMix','delay','delayValue');
 bindFxControl('chorusMix','chorus','chorusValue');
 bindFxControl('masterVolume','volume','volumeValue');
-function noteFor(length) {
-  const base = baseNotes[document.querySelector('#tuning').value] || 110;
-  return THREE.MathUtils.clamp(base * Math.pow(2, (6.3 - length) / 3.0), 40, 880);
+const noteNames = ['C','C#','D','D#','E','F','F#','G','G#','A','A#','B'];
+const keyPitch = {C:0,'C#':1,D:2,'D#':3,E:4,F:5,'F#':6,G:7,'G#':8,A:9,'A#':10,B:11};
+const scaleIntervals = {major:[0,2,4,5,7,9,11],minor:[0,2,3,5,7,8,10],pentatonic:[0,2,4,7,9]};
+const chordIntervals = {major:[0,4,7],minor:[0,3,7],diminished:[0,3,6],sus4:[0,5,7]};
+let trainingPitch = 0;
+function currentMusicMode(){return document.querySelector('#musicMode')?.value||'free';}
+function nearestAllowedMidi(midi,intervals){
+  const root=keyPitch[document.querySelector('#musicKey').value]||0;
+  let best=midi,bestDistance=Infinity;
+  for(let candidate=Math.max(28,midi-6);candidate<=Math.min(88,midi+6);candidate++){
+    if(intervals.includes(((candidate%12-root)+12)%12)){
+      const d=Math.abs(candidate-midi);
+      if(d<bestDistance){best=candidate;bestDistance=d;}
+    }
+  }
+  return best;
+}
+function midiForLength(length){
+  const base=baseNotes[document.querySelector('#tuning').value]||110;
+  const raw=THREE.MathUtils.clamp(base*Math.pow(2,(6.3-length)/3),40,880);
+  let midi=Math.round(69+12*Math.log2(raw/440));
+  const mode=currentMusicMode();
+  if(mode==='scale'||mode==='learn'){
+    const intervals=scaleIntervals[document.querySelector('#scaleType').value]||scaleIntervals.major;
+    midi=nearestAllowedMidi(midi,intervals);
+  }else if(mode==='chord'){
+    const intervals=chordIntervals[document.querySelector('#chordType').value]||chordIntervals.major;
+    midi=nearestAllowedMidi(midi,intervals);
+  }
+  return midi;
+}
+function noteFor(length){return 440*Math.pow(2,(midiForLength(length)-69)/12);}
+function updateTrainingTarget(){
+  trainingPitch=Math.floor(Math.random()*12);
+  document.querySelector('#targetNote').textContent=noteNames[trainingPitch];
+}
+function updateMusicPanel(){
+  const mode=currentMusicMode();
+  document.querySelector('#scaleChoice').hidden=mode!=='scale'&&mode!=='learn';
+  document.querySelector('#chordChoice').hidden=mode!=='chord';
+  document.querySelector('#trainingTarget').hidden=mode!=='learn';
+  const hints={free:'Создавай струны и играй свободно.',scale:'Высота каждой струны будет подстраиваться под выбранную гамму.',chord:'Любое касание струны сыграет выбранный аккорд.',learn:'Попади в ноту, показанную в задании. Точность определяется по высоте струны.'};
+  document.querySelector('#musicHint').textContent=hints[mode];
+  if(mode==='learn')updateTrainingTarget();
+  strings.forEach(s=>rebuildString(s,false));
+  renderStringList();
 }
 function noteName(freq) {
   const names = ['C','C#','D','D#','E','F','F#','G','G#','A','A#','B'];
@@ -360,8 +414,18 @@ async function playString(item, velocity = 0.8) {
     await ensureAudio();
     const instrument=await loadInstrument(selectedInstrument);
     await ensureAudio();
-    instrument.play(midi,audioContext.currentTime,{gain:Math.min(1,velocity),duration:muteAfterPluck?0.35:2.8,destination:fxInput||audioContext.destination});
-    captureEvent({type:'string',instrument:selectedInstrument,note:midi,velocity:Math.min(1,velocity)});
+    const mode=currentMusicMode();
+    const notes=mode==='chord'
+      ? (chordIntervals[document.querySelector('#chordType').value]||chordIntervals.major).map(interval=>(keyPitch[document.querySelector('#musicKey').value]||0)+interval+48)
+      : [midi];
+    notes.forEach(chordMidi=>{
+      instrument.play(chordMidi,audioContext.currentTime,{gain:Math.min(1,velocity*(notes.length>1?.72:1)),duration:muteAfterPluck?0.35:2.8,destination:fxInput||audioContext.destination});
+      captureEvent({type:'string',instrument:selectedInstrument,note:chordMidi,velocity:Math.min(1,velocity)});
+    });
+    if(mode==='learn'){
+      if(midi%12===trainingPitch){document.querySelector('#musicHint').textContent='Верно! '+noteNames[trainingPitch]+' найдена. Следующая нота…';updateTrainingTarget();}
+      else document.querySelector('#musicHint').textContent='Пока нет. Нужна нота '+noteNames[trainingPitch]+'.';
+    }
     item.lastNote=noteName(freq); item.lastFreq=freq;
     renderStringList();
   } catch(error) {
@@ -797,6 +861,18 @@ function toggleMetronome() {
   tick();metronomeTimer=setInterval(tick,60000/bpm);
   button.classList.add('active');button.textContent='Остановить метроном';
 }
+document.querySelector('#musicMode').addEventListener('change',updateMusicPanel);
+document.querySelector('#musicKey').addEventListener('change',updateMusicPanel);
+document.querySelector('#scaleType').addEventListener('change',updateMusicPanel);
+document.querySelector('#chordType').addEventListener('change',updateMusicPanel);
+document.querySelector('#nextTarget').addEventListener('click',updateTrainingTarget);
+document.querySelector('#musicPanelToggle').addEventListener('click',()=>{
+  const controls=document.querySelector('#musicControls'),button=document.querySelector('#musicPanelToggle');
+  const collapsed=controls.hidden=!controls.hidden;
+  button.textContent=collapsed?'Развернуть':'Свернуть';
+  button.setAttribute('aria-expanded',String(!collapsed));
+});
+updateMusicPanel();
 document.querySelector('#recordBtn').addEventListener('click',()=>{
   if(!isRecording){recordedEvents=[];recordingStartedAt=performance.now();isRecording=true;document.querySelector('#recordBtn').classList.add('recording');document.querySelector('#recordBtn').textContent='■ Завершить';document.querySelector('#recordStatus').textContent='ИДЁТ ЗАПИСЬ';hintEl.textContent='Запись началась. Играй на струнах и ударных.';}
   else{isRecording=false;document.querySelector('#recordBtn').classList.remove('recording');document.querySelector('#recordBtn').textContent='● Запись';document.querySelector('#recordStatus').textContent='ЗАПИСАНО: '+recordedEvents.length;hintEl.textContent='Запись сохранена в этой сессии.';}
