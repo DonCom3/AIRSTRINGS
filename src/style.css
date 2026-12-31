@@ -55,3 +55,26 @@ body{min-height:100dvh;background:#050914}
 .fx-control output{grid-column:2;grid-row:2;color:#8cecff;font:10px 'DM Mono',monospace}
 #muteStringsBtn.active{border-color:#ffbd68;color:#ffe0a6;background:#3a2a19}
 @media(max-width:680px){.fx-panel{padding:11px}.fx-control{font-size:10px}}
+
+
+/* Floating music theory controls for the immersive camera view */
+.music-panel{position:fixed;z-index:7;right:18px;top:138px;width:248px;max-height:calc(100dvh - 230px);overflow:auto;padding:13px;border:1px solid #5b7798a8;border-radius:13px;background:rgba(5,12,25,.88);backdrop-filter:blur(18px);box-shadow:0 12px 40px #0009}
+.music-panel-head{display:flex;align-items:center;justify-content:space-between;gap:8px;color:#8ce5ff;font:700 9px 'DM Mono',monospace;letter-spacing:1px}
+.music-panel-head button,.training-target button{border:1px solid #344964;border-radius:7px;background:#101e32;color:#b9d6ec;padding:6px 8px;font:10px Manrope;cursor:pointer}
+.music-controls{display:grid;gap:9px;margin-top:12px}
+.music-controls label{display:grid;gap:5px;color:#9eb0c8;font-size:10px}
+.music-controls select{padding:8px 9px;font-size:11px}
+.music-controls [hidden]{display:none!important}
+.music-controls p{margin:0;color:#83a1bc;font-size:10px;line-height:1.45}
+.training-target{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:9px;border:1px solid #3c6b83;border-radius:9px;background:#0b2433}
+.training-target small{font:8px 'DM Mono',monospace;color:#8fb4c9}
+.training-target strong{font:800 22px Manrope;color:#a8f0ff;text-shadow:0 0 15px #55dfff}
+@media(max-width:600px){
+  .music-panel{top:128px;right:8px;width:min(218px,58vw);max-height:calc(100dvh - 210px);padding:10px}
+  .music-panel-head{font-size:8px}
+  .music-controls{gap:7px;margin-top:9px}
+  .music-controls label{font-size:9px}
+  .music-controls select{padding:7px;font-size:10px}
+  .training-target{gap:5px;padding:7px}
+  .training-target strong{font-size:18px}
+}
