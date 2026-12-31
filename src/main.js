@@ -51,6 +51,14 @@ app.innerHTML = `
         <div class="guitar-label">Акустическая гитара · стальные струны</div>
         <label class="field-label" for="tuning">Базовая нота</label>
         <select id="tuning"><option value="E2">Ми · E2</option><option value="A2">Ля · A2</option><option value="D3">Ре · D3</option><option value="G3">Соль · G3</option><option value="B3">Си · B3</option><option value="E4">Ми · E4</option></select>
+        <div class="fx-panel">
+          <div class="fx-heading">ОБРАБОТКА ЗВУКА <span id="fxState">ВЫКЛ</span></div>
+          <label class="fx-control">Реверберация <input id="reverbMix" type="range" min="0" max="100" value="22"><output id="reverbValue">22%</output></label>
+          <label class="fx-control">Эхо <input id="delayMix" type="range" min="0" max="65" value="12"><output id="delayValue">12%</output></label>
+          <label class="fx-control">Хорус <input id="chorusMix" type="range" min="0" max="60" value="10"><output id="chorusValue">10%</output></label>
+          <label class="fx-control">Общая громкость <input id="masterVolume" type="range" min="0" max="100" value="80"><output id="volumeValue">80%</output></label>
+          <button id="muteStringsBtn" class="secondary">Глушение: выкл.</button>
+        </div>
         <button id="testSoundBtn" class="secondary">Проверить звук</button>
         <button id="clearBtn" class="secondary">Удалить все струны</button>
         <p class="note">Звук создаётся прямо в браузере. Для первого звука коснись экрана или нажми кнопку камеры.</p>
@@ -100,6 +108,10 @@ const handVisuals = [0,1].map(() => {
 const baseNotes = { E2: 82.41, A2: 110, D3: 146.83, G3: 196, B3: 246.94, E4: 329.63 };
 let audioContext;
 let soundfontModule = null;
+let fxInput=null, masterGain=null, reverbSend=null, delaySend=null, chorusSend=null;
+let reverbNode=null, delayNode=null, delayFeedback=null, chorusDelay=null, chorusLfo=null, chorusDepth=null;
+let fxReady=false, muteAfterPluck=false;
+let fxSettings={reverb:.22,delay:.12,chorus:.10,volume:.8};
 const loadedInstruments = new Map();
 let selectedInstrument = 'acoustic_guitar_steel';
 const instrumentPromises = new Map();
@@ -247,10 +259,57 @@ resizeTrackingOverlay();
 
 async function ensureAudio() {
   if (!audioContext) audioContext = new (window.AudioContext || window.webkitAudioContext)();
-  // iOS Safari can suspend or interrupt WebAudio after tab/app changes.
+  if (!fxReady) setupAudioEffects();
   if (audioContext.state !== 'running') await audioContext.resume();
   if (audioContext.state !== 'running') throw new Error('AudioContext не перешёл в состояние running: ' + audioContext.state);
 }
+function setupAudioEffects() {
+  if(fxReady)return;
+  fxInput=audioContext.createGain();
+  masterGain=audioContext.createGain();
+  reverbSend=audioContext.createGain();
+  delaySend=audioContext.createGain();
+  chorusSend=audioContext.createGain();
+  reverbNode=audioContext.createConvolver();
+  const length=Math.floor(audioContext.sampleRate*2.15);
+  const impulse=audioContext.createBuffer(2,length,audioContext.sampleRate);
+  for(let ch=0;ch<2;ch++){
+    const data=impulse.getChannelData(ch);
+    for(let i=0;i<length;i++){const t=i/length;data[i]=(Math.random()*2-1)*Math.pow(1-t,2.7);}
+  }
+  reverbNode.buffer=impulse;
+  delayNode=audioContext.createDelay(1.2);delayNode.delayTime.value=.27;
+  delayFeedback=audioContext.createGain();delayFeedback.gain.value=.22;
+  chorusDelay=audioContext.createDelay(.08);chorusDelay.delayTime.value=.023;
+  chorusLfo=audioContext.createOscillator();chorusLfo.frequency.value=.75;
+  chorusDepth=audioContext.createGain();chorusDepth.gain.value=.008;
+  chorusLfo.connect(chorusDepth);chorusDepth.connect(chorusDelay.delayTime);chorusLfo.start();
+  fxInput.connect(masterGain);
+  fxInput.connect(reverbSend);reverbSend.connect(reverbNode);reverbNode.connect(masterGain);
+  fxInput.connect(delaySend);delaySend.connect(delayNode);delayNode.connect(masterGain);delayNode.connect(delayFeedback);delayFeedback.connect(delayNode);
+  fxInput.connect(chorusSend);chorusSend.connect(chorusDelay);chorusDelay.connect(masterGain);
+  masterGain.connect(audioContext.destination);
+  fxReady=true;applyFxSettings();
+}
+function applyFxSettings(){
+  if(!fxReady)return;
+  const now=audioContext.currentTime;
+  masterGain.gain.setTargetAtTime(fxSettings.volume,now,.025);
+  reverbSend.gain.setTargetAtTime(fxSettings.reverb*.72,now,.04);
+  delaySend.gain.setTargetAtTime(fxSettings.delay*.62,now,.04);
+  chorusSend.gain.setTargetAtTime(fxSettings.chorus*.55,now,.04);
+  delayFeedback.gain.setTargetAtTime(.12+fxSettings.delay*.42,now,.04);
+  document.querySelector('#fxState').textContent=(fxSettings.reverb+fxSettings.delay+fxSettings.chorus)>0.025?'АКТИВНА':'ВЫКЛ';
+}
+function bindFxControl(id,key,outputId){
+  const el=document.querySelector('#'+id),out=document.querySelector('#'+outputId);
+  const update=()=>{fxSettings[key]=Number(el.value)/(key==='volume'?100:100);out.value=el.value+'%';out.textContent=el.value+'%';if(fxReady)applyFxSettings();};
+  el.addEventListener('input',update);update();
+}
+bindFxControl('reverbMix','reverb','reverbValue');
+bindFxControl('delayMix','delay','delayValue');
+bindFxControl('chorusMix','chorus','chorusValue');
+bindFxControl('masterVolume','volume','volumeValue');
 function noteFor(length) {
   const base = baseNotes[document.querySelector('#tuning').value] || 110;
   return THREE.MathUtils.clamp(base * Math.pow(2, (6.3 - length) / 3.0), 40, 880);
@@ -301,7 +360,7 @@ async function playString(item, velocity = 0.8) {
     await ensureAudio();
     const instrument=await loadInstrument(selectedInstrument);
     await ensureAudio();
-    instrument.play(midi,audioContext.currentTime,{gain:Math.min(1,velocity),duration:2.8});
+    instrument.play(midi,audioContext.currentTime,{gain:Math.min(1,velocity),duration:muteAfterPluck?0.35:2.8,destination:fxInput||audioContext.destination});
     captureEvent({type:'string',instrument:selectedInstrument,note:midi,velocity:Math.min(1,velocity)});
     item.lastNote=noteName(freq); item.lastFreq=freq;
     renderStringList();
@@ -318,7 +377,7 @@ async function playDrum(pad,velocity=.9) {
     await ensureAudio();
     const sample=await loadInstrument(pad.instrument);
     await ensureAudio();
-    sample.play(pad.note,audioContext.currentTime,{gain:Math.min(1,velocity),duration:1.8});
+    sample.play(pad.note,audioContext.currentTime,{gain:Math.min(1,velocity),duration:1.8,destination:fxInput||audioContext.destination});
     captureEvent({type:'drum',instrument:pad.instrument,note:pad.note,velocity:Math.min(1,velocity)});
     hintEl.textContent='Удар: '+pad.name;
   } catch(error) {
@@ -693,7 +752,7 @@ async function playRecordedEvent(event) {
   await ensureAudio();
   const instrument=await loadInstrument(event.instrument);
   await ensureAudio();
-  instrument.play(event.note,audioContext.currentTime,{gain:event.velocity||.8,duration:event.type==='drum'?1.8:2.8});
+  instrument.play(event.note,audioContext.currentTime,{gain:event.velocity||.8,duration:event.type==='drum'?1.8:(muteAfterPluck?.35:2.8),destination:fxInput||audioContext.destination});
 }
 function stopPlayback() {
   playbackToken++;
@@ -746,6 +805,12 @@ document.querySelector('#playBtn').addEventListener('click',playRecording);
 document.querySelector('#stopBtn').addEventListener('click',stopPlayback);
 document.querySelector('#undoBtn').addEventListener('click',undoLast);
 document.querySelector('#metroBtn').addEventListener('click',toggleMetronome);
+document.querySelector('#muteStringsBtn').addEventListener('click',()=>{
+  muteAfterPluck=!muteAfterPluck;
+  const b=document.querySelector('#muteStringsBtn');
+  b.textContent='Глушение: '+(muteAfterPluck?'вкл.':'выкл.');
+  b.classList.toggle('active',muteAfterPluck);
+});
 document.querySelector('#bpmInput').addEventListener('change',()=>{if(metronomeTimer){toggleMetronome();toggleMetronome();}});
 document.querySelector('#cameraBtn').addEventListener('click', startCamera);
 document.querySelector('#instrumentSelect').addEventListener('change',async e=>{
@@ -766,7 +831,7 @@ document.querySelector('#testSoundBtn').addEventListener('click', async () => {
     const isDrums=selectedInstrument==='drums';
     const instrument=await loadInstrument(isDrums?'synth_drum':selectedInstrument);
     await ensureAudio();
-    instrument.play(isDrums?60:69,audioContext.currentTime,{gain:.9,duration:isDrums?1.4:2.2});
+    instrument.play(isDrums?60:69,audioContext.currentTime,{gain:.9,duration:isDrums?1.4:2.2,destination:fxInput||audioContext.destination});
     hintEl.textContent='Тестовый звук воспроизведён. Если его слышно — аудиосистема работает.';
   } catch(error) {
     console.error('AIRSTRINGS audio test failed:',error);
