@@ -205,11 +205,17 @@ function drawTrackingOverlay(hands=[], pinches=[]) {
   strings.forEach(s=>{
     if(!s.screenA||!s.screenB) return;
     overlayCtx.beginPath(); overlayCtx.moveTo(s.screenA.x,s.screenA.y); overlayCtx.lineTo(s.screenB.x,s.screenB.y);
-    overlayCtx.strokeStyle='#62e7ff'; overlayCtx.lineWidth=4; overlayCtx.shadowColor='#62e7ff'; overlayCtx.shadowBlur=14; overlayCtx.stroke(); overlayCtx.shadowBlur=0;
+    const neon=hexColor(s.color||0x62e7ff);
+    overlayCtx.strokeStyle=neon; overlayCtx.lineWidth=4; overlayCtx.shadowColor=neon; overlayCtx.shadowBlur=22; overlayCtx.stroke(); overlayCtx.shadowBlur=0;
     const mx=(s.screenA.x+s.screenB.x)/2,my=(s.screenA.y+s.screenB.y)/2;
-    overlayCtx.fillStyle='#061322'; overlayCtx.strokeStyle='#62e7ff'; overlayCtx.lineWidth=2;
+    overlayCtx.fillStyle='#061322'; overlayCtx.strokeStyle=neon; overlayCtx.lineWidth=2;
     overlayCtx.beginPath(); overlayCtx.roundRect(mx-25,my-17,50,27,8); overlayCtx.fill(); overlayCtx.stroke();
-    overlayCtx.fillStyle='#eafaff'; overlayCtx.font='bold 14px Arial'; overlayCtx.textAlign='center'; overlayCtx.textBaseline='middle'; overlayCtx.fillText(s.lastNote||'E',mx,my-3);
+    overlayCtx.fillStyle='#ffffff'; overlayCtx.font='bold 14px Arial'; overlayCtx.textAlign='center'; overlayCtx.textBaseline='middle'; overlayCtx.fillText(s.lastNote||'E',mx,my-3);
+    // Яркие маркеры показывают точки, за которые можно перетаскивать ноту.
+    [s.screenA,s.screenB].forEach((p)=>{
+      overlayCtx.beginPath();overlayCtx.arc(p.x,p.y,11,0,Math.PI*2);overlayCtx.fillStyle='#07111f';overlayCtx.fill();overlayCtx.strokeStyle=neon;overlayCtx.lineWidth=3;overlayCtx.shadowColor=neon;overlayCtx.shadowBlur=18;overlayCtx.stroke();overlayCtx.shadowBlur=0;
+      overlayCtx.beginPath();overlayCtx.arc(p.x,p.y,3,0,Math.PI*2);overlayCtx.fillStyle='#ffffff';overlayCtx.fill();
+    });
   });
   drumPads.forEach(p=>{
     overlayCtx.beginPath(); overlayCtx.arc(p.x,p.y,p.r,0,Math.PI*2);
@@ -300,13 +306,58 @@ function createDrumPad(center,radius) {
   hintEl.textContent='Круглый пэд создан: коснись его кончиком пальца.';
 }
 
-function makeNoteLabel(note) {
+const neonPalette=[0x39e7ff,0xff4fd8,0x9b6bff,0x63ff9b,0xffb347,0xff5577,0x65a7ff,0xe5ff55];
+let neonIndex=0;
+function hexColor(value){return '#'+value.toString(16).padStart(6,'0');}
+function makeNoteLabel(note,color='#62d9ff') {
   const canvas=document.createElement('canvas'); canvas.width=256; canvas.height=128;
-  const ctx=canvas.getContext('2d'); ctx.fillStyle='rgba(4,12,24,.82)'; ctx.strokeStyle='#62d9ff'; ctx.lineWidth=5;
-  ctx.beginPath(); ctx.roundRect(8,8,240,112,22); ctx.fill(); ctx.stroke();
-  ctx.fillStyle='#eafaff'; ctx.font='bold 54px Arial'; ctx.textAlign='center'; ctx.textBaseline='middle'; ctx.fillText(note,128,64);
+  const ctx=canvas.getContext('2d'); ctx.fillStyle='rgba(4,12,24,.88)'; ctx.strokeStyle=color; ctx.lineWidth=5;
+  ctx.shadowColor=color; ctx.shadowBlur=18;
+  ctx.beginPath(); ctx.roundRect(8,8,240,112,22); ctx.fill(); ctx.stroke(); ctx.shadowBlur=0;
+  ctx.fillStyle='#ffffff'; ctx.font='bold 54px Arial'; ctx.textAlign='center'; ctx.textBaseline='middle'; ctx.fillText(note,128,64);
   const texture=new THREE.CanvasTexture(canvas); const material=new THREE.SpriteMaterial({map:texture,transparent:true,depthTest:false});
   const sprite=new THREE.Sprite(material); sprite.scale.set(.72,.36,1); return sprite;
+}
+function rebuildString(s) {
+  const length=s.a.distanceTo(s.b);
+  s.length=length; s.lastFreq=noteFor(length); s.lastNote=noteName(s.lastFreq);
+  const curve=new THREE.LineCurve3(s.a,s.b);
+  s.line.geometry.dispose(); s.line.geometry=new THREE.TubeGeometry(curve,48,.018,8,false);
+  s.glow.geometry.dispose(); s.glow.geometry=new THREE.TubeGeometry(curve,48,.052,10,false);
+  s.label.material.map?.dispose(); s.label.material.dispose();
+  s.label=makeNoteLabel(s.lastNote,hexColor(s.color)); 
+  s.label.position.copy(s.a.clone().add(s.b).multiplyScalar(.5)).add(new THREE.Vector3(0,.18,.08));
+  scene.add(s.label);
+  renderStringList();
+}
+function handleEndpointEditing(hands,pinches) {
+  if(creating) return false;
+  if(endpointDrag) {
+    const pinch=pinches[endpointDrag.handIndex];
+    if(!pinch || !pinch.active) { endpointDrag=null; hintEl.textContent='Положение ноты обновлено.'; return true; }
+    const p=pinch.screenPoint;
+    const s=endpointDrag.string;
+    s[endpointDrag.end==='a'?'screenA':'screenB']={x:p.x,y:p.y};
+    s[endpointDrag.end].copy(handToWorld({x:(hands[endpointDrag.handIndex][4].x+hands[endpointDrag.handIndex][8].x)/2,y:(hands[endpointDrag.handIndex][4].y+hands[endpointDrag.handIndex][8].y)/2}));
+    rebuildString(s);
+    hintEl.textContent='Корректировка ноты: отпусти пальцы, чтобы закрепить конец.';
+    return true;
+  }
+  if(hands.length!==1 || !pinches[0]?.active) return false;
+  const p=pinches[0].screenPoint;
+  let best=null,bestD=48;
+  strings.forEach(s=>['a','b'].forEach(end=>{
+    const q=end==='a'?s.screenA:s.screenB;
+    if(!q)return;
+    const d=Math.hypot(p.x-q.x,p.y-q.y);
+    if(d<bestD){bestD=d;best={string:s,end};}
+  }));
+  if(best) {
+    endpointDrag={...best,handIndex:0};
+    hintEl.textContent='Конец ноты захвачен. Перемещай руку и отпусти пальцы.';
+    return true;
+  }
+  return false;
 }
 function updateHandVisual(index, landmarks, active) {
   const visual=handVisuals[index]; if(!visual) return;
@@ -317,18 +368,15 @@ function updateHandVisual(index, landmarks, active) {
   visual.bones.forEach((line,i)=>line.geometry.setFromPoints([pts[visual.bonePairs[i][0]],pts[visual.bonePairs[i][1]]]));
 }
 function addString(a, b, screenA=null, screenB=null) {
-  const length = a.distanceTo(b);
-  if (length < 0.22) return;
-  const direction=b.clone().sub(a);
-  const geometry = new THREE.TubeGeometry(new THREE.LineCurve3(a,b),48,0.018,8,false);
-  const material = new THREE.MeshBasicMaterial({ color: 0x62d9ff, transparent: true, opacity: 1 });
-  const line = new THREE.Mesh(geometry, material);
-  scene.add(line);
-  const item = { a: a.clone(), b: b.clone(), screenA, screenB, length, line, lastNote: noteName(noteFor(length)), lastFreq: noteFor(length), label: makeNoteLabel(noteName(noteFor(length))) };
-  item.label.position.copy(a.clone().add(b).multiplyScalar(.5)).add(new THREE.Vector3(0,.18,.08)); scene.add(item.label);
-  strings.push(item);
-  renderStringList();
-  // Создание струны только добавляет ноту в пространство; звук звучит при игре по ней.
+  const length=a.distanceTo(b); if(length<.22)return;
+  const color=neonPalette[neonIndex++%neonPalette.length];
+  const curve=new THREE.LineCurve3(a,b);
+  const glow=new THREE.Mesh(new THREE.TubeGeometry(curve,48,.052,10,false),new THREE.MeshBasicMaterial({color,transparent:true,opacity:.24,blending:THREE.AdditiveBlending,depthWrite:false}));
+  const line=new THREE.Mesh(new THREE.TubeGeometry(curve,48,.018,8,false),new THREE.MeshBasicMaterial({color,transparent:true,opacity:1}));
+  scene.add(glow,line);
+  const item={a:a.clone(),b:b.clone(),screenA:screenA?{...screenA}:null,screenB:screenB?{...screenB}:null,length,line,glow,color,lastNote:noteName(noteFor(length)),lastFreq:noteFor(length),label:makeNoteLabel(noteName(noteFor(length)),hexColor(color))};
+  item.label.position.copy(a.clone().add(b).multiplyScalar(.5)).add(new THREE.Vector3(0,.18,.08));scene.add(item.label);
+  strings.push(item);renderStringList();
 }
 function renderStringList() {
   document.querySelector('#stringCount').textContent = String(strings.length).padStart(2,'0') + ' СТРУН';
@@ -343,7 +391,7 @@ function renderStringList() {
     const meta = document.createElement('small'); meta.textContent = s.lastNote + ' · ' + s.lastFreq.toFixed(1) + ' Гц';
     info.append(name, meta);
     const del = document.createElement('button'); del.className = 'delete-string'; del.textContent = '×'; del.title = 'Удалить струну';
-    del.addEventListener('click', () => { scene.remove(s.label); s.label?.material?.map?.dispose(); s.label?.material?.dispose(); scene.remove(s.line); s.line.geometry.dispose(); s.line.material.dispose(); strings.splice(i,1); renderStringList(); });
+    del.addEventListener('click', () => { scene.remove(s.label); s.label?.material?.map?.dispose(); s.label?.material?.dispose(); scene.remove(s.line); scene.remove(s.glow); s.line.geometry.dispose(); s.line.material.dispose(); s.glow.geometry.dispose(); s.glow.material.dispose(); strings.splice(i,1); renderStringList(); });
     row.append(swatch, info, del); root.append(row);
   });
 }
@@ -506,7 +554,8 @@ function detectHands() {
     const leftHud=document.querySelector('#leftHand'), rightHud=document.querySelector('#rightHand');
     const setHud=(el,p)=>{el.classList.toggle('seen',!!p);el.classList.toggle('pinching',!!p?.active);el.textContent=(el===leftHud?'ЛЕВАЯ':'ПРАВАЯ')+' РУКА · '+(!p?'НЕ ВИДНА':p.active?'ЗАХВАТ':'РАСПОЗНАНА');};
     setHud(leftHud,left); setHud(rightHud,right);
-    if(hands.length>=2&&left&&right) {
+    const editingEndpoint=handleEndpointEditing(hands,pinches);
+    if(hands.length>=2&&left&&right&&!endpointDrag) {
       if(!creating) {
         const bothPinched=left.ratio<=0.14&&right.ratio<=0.14;
         pinchStartFrames=bothPinched?pinchStartFrames+1:0;
@@ -617,7 +666,7 @@ document.querySelector('#testSoundBtn').addEventListener('click', async () => {
   }
 });
 document.querySelector('#clearBtn').addEventListener('click', () => {
-  for (const s of strings) { scene.remove(s.label); scene.remove(s.line); s.line.geometry.dispose(); s.line.material.dispose(); s.label?.material?.map?.dispose(); s.label?.material?.dispose(); }
+  for (const s of strings) { scene.remove(s.label); scene.remove(s.line); scene.remove(s.glow); s.line.geometry.dispose(); s.line.material.dispose(); s.glow.geometry.dispose(); s.glow.material.dispose(); s.label?.material?.map?.dispose(); s.label?.material?.dispose(); }
   strings.length = 0; drumPads.length=0; renderStringList(); drawTrackingOverlay([],[]);
 });
 window.addEventListener('resize', () => {
@@ -646,7 +695,7 @@ document.querySelector('#tuning').addEventListener('change',()=>{
   strings.forEach(s=>{
     s.lastFreq=noteFor(s.length); s.lastNote=noteName(s.lastFreq);
     s.label.material.map.dispose(); s.label.material.dispose();
-    s.label=makeNoteLabel(s.lastNote);
+    s.label=makeNoteLabel(s.lastNote,hexColor(s.color));
     s.label.position.copy(s.a.clone().add(s.b).multiplyScalar(.5)).add(new THREE.Vector3(0,.18,.08));
     scene.add(s.label);
   });
