@@ -45,3 +45,13 @@ body{min-height:100dvh;background:#050914}
 .bpm-control input{width:48px;padding:8px 4px;border:1px solid #344964;border-radius:7px;background:#0b1728;color:#fff;text-align:center;font:11px 'DM Mono',monospace}
 .record-status{color:#7f9ab8;font:9px 'DM Mono',monospace;letter-spacing:.5px;padding:0 5px}
 @media(max-width:680px){.transport{left:8px;right:8px;bottom:max(10px,env(safe-area-inset-bottom));transform:none;width:auto;max-width:none;justify-content:center;flex-wrap:wrap;gap:5px;padding:7px}.transport-btn{padding:8px 9px;font-size:10px}.transport-divider{display:none}.record-status{font-size:8px}.bpm-control{font-size:9px}.bpm-control input{width:42px;padding:7px 3px}}
+
+/* Real-time instrument effects */
+.fx-panel{display:grid;gap:12px;margin:12px 0 16px;padding:14px;border:1px solid #293d59;border-radius:12px;background:linear-gradient(145deg,rgba(18,34,56,.82),rgba(7,15,28,.8))}
+.fx-heading{display:flex;justify-content:space-between;align-items:center;color:#c9d8ee;font:700 10px 'DM Mono',monospace;letter-spacing:1px}
+.fx-heading span{color:#69dff7;font-size:9px}
+.fx-control{display:grid;grid-template-columns:1fr auto;align-items:center;gap:5px 10px;color:#aabbd2;font-size:11px}
+.fx-control input{grid-column:1/2;width:100%;accent-color:#69dff7;cursor:pointer}
+.fx-control output{grid-column:2;grid-row:2;color:#8cecff;font:10px 'DM Mono',monospace}
+#muteStringsBtn.active{border-color:#ffbd68;color:#ffe0a6;background:#3a2a19}
+@media(max-width:680px){.fx-panel{padding:11px}.fx-control{font-size:10px}}
