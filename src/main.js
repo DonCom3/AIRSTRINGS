@@ -868,13 +868,18 @@ document.querySelector('#musicKey').addEventListener('change',updateMusicPanel);
 document.querySelector('#scaleType').addEventListener('change',updateMusicPanel);
 document.querySelector('#chordType').addEventListener('change',updateMusicPanel);
 document.querySelector('#nextTarget').addEventListener('click',updateTrainingTarget);
-document.querySelector('#musicPanelToggle').addEventListener('click',()=>{
-  const controls=document.querySelector('#musicControls'),button=document.querySelector('#musicPanelToggle');
-  const collapsed=controls.hidden=!controls.hidden;
-  button.textContent=collapsed?'Развернуть':'Свернуть';
-  button.setAttribute('aria-expanded',String(!collapsed));
-});
+const musicControls=document.querySelector('#musicControls');
+const musicToggle=document.querySelector('#musicPanelToggle');
+function setMusicPanelCollapsed(collapsed){
+  musicControls.hidden=collapsed;
+  musicToggle.textContent=collapsed?'Развернуть':'Свернуть';
+  musicToggle.setAttribute('aria-expanded',String(!collapsed));
+  document.querySelector('#musicPanel').classList.toggle('collapsed',collapsed);
+}
+musicToggle.addEventListener('click',()=>setMusicPanelCollapsed(!musicControls.hidden));
 updateMusicPanel();
+// На телефоне панель стартует компактной одной строкой, чтобы не перекрывать камеру.
+setMusicPanelCollapsed(window.matchMedia('(max-width: 600px)').matches);
 document.querySelector('#recordBtn').addEventListener('click',()=>{
   if(!isRecording){recordedEvents=[];recordingStartedAt=performance.now();isRecording=true;document.querySelector('#recordBtn').classList.add('recording');document.querySelector('#recordBtn').textContent='■ Завершить';document.querySelector('#recordStatus').textContent='ИДЁТ ЗАПИСЬ';hintEl.textContent='Запись началась. Играй на струнах и ударных.';}
   else{isRecording=false;document.querySelector('#recordBtn').classList.remove('recording');document.querySelector('#recordBtn').textContent='● Запись';document.querySelector('#recordStatus').textContent='ЗАПИСАНО: '+recordedEvents.length;hintEl.textContent='Запись сохранена в этой сессии.';}
