@@ -660,8 +660,9 @@ function detectInstrumentHits(hands, pinches) {
 }
 async function startCamera() {
   try {
-    await ensureAudio();
-    loadSelectedInstrument();
+    // Камера не должна зависеть от запуска аудиоконтекста: iOS Safari
+    // часто блокирует AudioContext до отдельного действия пользователя.
+    loadSelectedInstrument().catch(error => console.warn('AIRSTRINGS: instrument preload skipped', error));
     statusEl.textContent = 'Запрашиваем камеру…';
     hintEl.textContent = 'Подтверди разрешение браузера.';
     stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'user' }, width: { ideal: 1280 }, height: { ideal: 720 } }, audio: false });
@@ -671,10 +672,24 @@ async function startCamera() {
     console.info('AIRSTRINGS camera:', activeTrack?.getSettings?.());
     const vision = await import('https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/+esm');
     const fileset = await vision.FilesetResolver.forVisionTasks('https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm');
-    handLandmarker = await vision.HandLandmarker.createFromOptions(fileset, {
-      baseOptions: { modelAssetPath: 'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task', delegate: 'GPU' },
-      runningMode: 'VIDEO', numHands: 2
-    });
+    const modelAssetPath = 'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task';
+    const modelOptions = { runningMode: 'VIDEO', numHands: 2, minHandDetectionConfidence: 0.55, minHandPresenceConfidence: 0.5, minTrackingConfidence: 0.5 };
+    statusEl.textContent = 'Загружаем распознавание рук…';
+    try {
+      handLandmarker = await vision.HandLandmarker.createFromOptions(fileset, {
+        ...modelOptions,
+        baseOptions: { modelAssetPath, delegate: 'GPU' }
+      });
+      console.info('AIRSTRINGS: hand tracking uses GPU delegate');
+    } catch (gpuError) {
+      console.warn('AIRSTRINGS: GPU delegate unavailable, switching to CPU', gpuError);
+      hintEl.textContent = 'Графический режим недоступен — запускаю совместимое распознавание…';
+      handLandmarker = await vision.HandLandmarker.createFromOptions(fileset, {
+        ...modelOptions,
+        baseOptions: { modelAssetPath, delegate: 'CPU' }
+      });
+      console.info('AIRSTRINGS: hand tracking uses CPU delegate');
+    }
     tracking = true;
     statusEl.textContent = 'Камера активна';
     hintEl.textContent = 'Покажи ладони в кадре. Сведи большой и указательный пальцы.';
@@ -688,11 +703,14 @@ async function startCamera() {
   }
 }
 let previousTips = [null,null];
+let detectionErrorCount = 0;
 function detectHands() {
   if (!tracking || !handLandmarker) return;
-  if (video.currentTime !== lastVideoTime) {
-    lastVideoTime = video.currentTime;
-    const result = handLandmarker.detectForVideo(video, performance.now());
+  try {
+    if (video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA && video.currentTime !== lastVideoTime) {
+      lastVideoTime = video.currentTime;
+      const result = handLandmarker.detectForVideo(video, performance.now());
+      detectionErrorCount = 0;
     const hands = result.landmarks || [];
     const labels = result.handednesses || [];
     handState.textContent = hands.length ? hands.length + ' РУКИ В КАДРЕ' : 'РУКИ НЕ ОБНАРУЖЕНЫ';
@@ -792,8 +810,16 @@ function detectHands() {
       cursor.visible=false; previousTips=[null,null];
     }
     if(hands.length) detectInstrumentHits(hands,pinches);
+    }
+  } catch (error) {
+    detectionErrorCount++;
+    if (detectionErrorCount === 1 || detectionErrorCount % 60 === 0) {
+      console.error('AIRSTRINGS hand detection error:', error);
+      hintEl.textContent = 'Ошибка распознавания: ' + (error?.message || String(error));
+    }
+  } finally {
+    if (tracking) requestAnimationFrame(detectHands);
   }
-  requestAnimationFrame(detectHands);
 }
 
 function removeString(item) {
