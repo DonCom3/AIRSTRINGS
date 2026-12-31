@@ -32,3 +32,16 @@ body{min-height:100dvh;background:#050914}
 /* Instrument selector in immersive mode */
 .instrument-select{width:auto;max-width:min(48vw,245px);min-width:0;padding:10px 30px 10px 11px;margin-left:auto;margin-right:10px;background:#07101de8;border:1px solid #62d9ff;color:#eafaff;border-radius:8px;font:600 11px Manrope;box-shadow:0 4px 24px #0007}
 @media(max-width:600px){.topbar{gap:7px;padding:0 10px}.topbar .brand{font-size:11px;letter-spacing:1px}.brand-mark{width:26px;height:26px}.instrument-select{max-width:42vw;font-size:10px;padding:9px 22px 9px 7px}.primary{padding:10px 9px;font-size:10px;white-space:nowrap}}
+
+/* AIRSTRINGS transport: recording, playback, undo and metronome */
+.transport{position:fixed;z-index:6;left:50%;bottom:max(18px,env(safe-area-inset-bottom));transform:translateX(-50%);display:flex;align-items:center;gap:7px;max-width:calc(100vw - 24px);padding:9px 11px;border:1px solid #5b7798a8;border-radius:14px;background:rgba(5,12,25,.86);backdrop-filter:blur(18px);box-shadow:0 12px 40px #0009;white-space:nowrap}
+.transport-btn{border:1px solid #344964;border-radius:8px;background:#101e32;color:#dcecff;padding:9px 12px;font:700 11px Manrope;cursor:pointer;transition:background .15s,border-color .15s,transform .15s}
+.transport-btn:active{transform:scale(.96)}
+.transport-btn:disabled{opacity:.35;cursor:not-allowed}
+.transport-btn.active{border-color:#69dff7;background:#123349;color:#9beeff}
+.transport-btn.recording{border-color:#ff6686;background:#4b1729;color:#ffc1cf;box-shadow:0 0 16px #ff668655}
+.transport-divider{width:1px;height:26px;background:#34445c;margin:0 3px}
+.bpm-control{display:flex;align-items:center;gap:5px;color:#9aacc5;font:10px 'DM Mono',monospace}
+.bpm-control input{width:48px;padding:8px 4px;border:1px solid #344964;border-radius:7px;background:#0b1728;color:#fff;text-align:center;font:11px 'DM Mono',monospace}
+.record-status{color:#7f9ab8;font:9px 'DM Mono',monospace;letter-spacing:.5px;padding:0 5px}
+@media(max-width:680px){.transport{left:8px;right:8px;bottom:max(10px,env(safe-area-inset-bottom));transform:none;width:auto;max-width:none;justify-content:center;flex-wrap:wrap;gap:5px;padding:7px}.transport-btn{padding:8px 9px;font-size:10px}.transport-divider{display:none}.record-status{font-size:8px}.bpm-control{font-size:9px}.bpm-control input{width:42px;padding:7px 3px}}
