@@ -354,7 +354,9 @@ function midiForLength(length){
 }
 function noteFor(length){return 440*Math.pow(2,(midiForLength(length)-69)/12);}
 function updateTrainingTarget(){
-  trainingPitch=Math.floor(Math.random()*12);
+  const root=keyPitch[document.querySelector('#musicKey').value]||0;
+  const intervals=scaleIntervals[document.querySelector('#scaleType').value]||scaleIntervals.major;
+  trainingPitch=(root+intervals[Math.floor(Math.random()*intervals.length)])%12;
   document.querySelector('#targetNote').textContent=noteNames[trainingPitch];
 }
 function updateMusicPanel(){
