@@ -319,28 +319,31 @@ function makeNoteLabel(note,color='#62d9ff') {
   const texture=new THREE.CanvasTexture(canvas); const material=new THREE.SpriteMaterial({map:texture,transparent:true,depthTest:false});
   const sprite=new THREE.Sprite(material); sprite.scale.set(.72,.36,1); return sprite;
 }
-function rebuildString(s) {
+function rebuildString(s,refreshList=true) {
+  const previousNote=s.lastNote;
   const length=s.a.distanceTo(s.b);
   s.length=length; s.lastFreq=noteFor(length); s.lastNote=noteName(s.lastFreq);
   const curve=new THREE.LineCurve3(s.a,s.b);
   s.line.geometry.dispose(); s.line.geometry=new THREE.TubeGeometry(curve,48,.018,8,false);
   s.glow.geometry.dispose(); s.glow.geometry=new THREE.TubeGeometry(curve,48,.052,10,false);
-  s.label.material.map?.dispose(); s.label.material.dispose();
-  s.label=makeNoteLabel(s.lastNote,hexColor(s.color)); 
+  if(previousNote!==s.lastNote) {
+    s.label.material.map?.dispose(); s.label.material.dispose();
+    s.label=makeNoteLabel(s.lastNote,hexColor(s.color));
+    scene.add(s.label);
+  }
   s.label.position.copy(s.a.clone().add(s.b).multiplyScalar(.5)).add(new THREE.Vector3(0,.18,.08));
-  scene.add(s.label);
-  renderStringList();
+  if(refreshList)renderStringList();
 }
 function handleEndpointEditing(hands,pinches) {
   if(creating) return false;
   if(endpointDrag) {
     const pinch=pinches[endpointDrag.handIndex];
-    if(!pinch || !pinch.active) { endpointDrag=null; hintEl.textContent='Положение ноты обновлено.'; return true; }
+    if(!pinch || !pinch.active) { endpointDrag=null; renderStringList(); hintEl.textContent='Положение ноты обновлено.'; return true; }
     const p=pinch.screenPoint;
     const s=endpointDrag.string;
     s[endpointDrag.end==='a'?'screenA':'screenB']={x:p.x,y:p.y};
     s[endpointDrag.end].copy(handToWorld({x:(hands[endpointDrag.handIndex][4].x+hands[endpointDrag.handIndex][8].x)/2,y:(hands[endpointDrag.handIndex][4].y+hands[endpointDrag.handIndex][8].y)/2}));
-    rebuildString(s);
+    rebuildString(s,false);
     hintEl.textContent='Корректировка ноты: отпусти пальцы, чтобы закрепить конец.';
     return true;
   }
