@@ -452,11 +452,12 @@ async function playDrum(pad,velocity=.9) {
   }
 }
 function createDrumPad(center,radius) {
+  tactileFeedback('create');
   const index=drumPads.length%drumNotes.length;
   const pad={x:center.x,y:center.y,r:Math.max(28,Math.min(105,radius)),note:drumNotes[index],name:drumNames[index],instrument:drumInstruments[index],lastHit:0};
   drumPads.push(pad);
   undoStack.push({type:'pad',item:pad});
-  hintEl.textContent='Круглый пэд создан: коснись его кончиком пальца.';
+  hintEl.textContent='Барабан готов! Коснись его пальчиком, чтобы сыграть.';
 }
 
 const neonPalette=[0x39e7ff,0xff4fd8,0x9b6bff,0x63ff9b,0xffb347,0xff5577,0x65a7ff,0xe5ff55];
@@ -532,7 +533,7 @@ function addString(a, b, screenA=null, screenB=null) {
   scene.add(glow,line);
   const item={a:a.clone(),b:b.clone(),screenA:screenA?{...screenA}:null,screenB:screenB?{...screenB}:null,length,line,glow,color,lastNote:noteName(noteFor(length)),lastFreq:noteFor(length),label:makeNoteLabel(noteName(noteFor(length)),hexColor(color))};
   item.label.position.copy(a.clone().add(b).multiplyScalar(.5)).add(new THREE.Vector3(0,.18,.08));scene.add(item.label);
-  strings.push(item); undoStack.push({type:'string',item}); renderStringList();
+  strings.push(item); undoStack.push({type:'string',item}); tactileFeedback('create'); renderStringList();
 }
 function renderStringList() {
   document.querySelector('#stringCount').textContent = String(strings.length).padStart(2,'0') + ' СТРУН';
@@ -644,6 +645,7 @@ function detectInstrumentHits(hands, pinches) {
             if(crossesString2D(prev,tip,s.screenA,s.screenB)&&Math.min(d0,d1)<19) {
               s.lastHit=now;
               const velocity=Math.min(1,.35+speed/45);
+              tactileFeedback('tap');
               playString(s,velocity);
               const neon=s.color;
               s.line.material.color.set(0xffffff);
@@ -665,7 +667,7 @@ async function startCamera() {
     loadSelectedInstrument().catch(error => console.warn('AIRSTRINGS: instrument preload skipped', error));
     statusEl.textContent = 'Запрашиваем камеру…';
     hintEl.textContent = 'Подтверди разрешение браузера.';
-    stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'user' }, width: { ideal: 1280 }, height: { ideal: 720 } }, audio: false });
+    stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'user' }, width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: 24, max: 30 } }, audio: false });
     video.srcObject = stream;
     await video.play();
     const activeTrack = stream.getVideoTracks()[0];
@@ -673,7 +675,7 @@ async function startCamera() {
     const vision = await import('https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/+esm');
     const fileset = await vision.FilesetResolver.forVisionTasks('https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm');
     const modelAssetPath = 'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task';
-    const modelOptions = { runningMode: 'VIDEO', numHands: 2, minHandDetectionConfidence: 0.55, minHandPresenceConfidence: 0.5, minTrackingConfidence: 0.5 };
+    const modelOptions = { runningMode: 'VIDEO', numHands: 2, minHandDetectionConfidence: 0.48, minHandPresenceConfidence: 0.48, minTrackingConfidence: 0.48 };
     statusEl.textContent = 'Загружаем распознавание рук…';
     try {
       handLandmarker = await vision.HandLandmarker.createFromOptions(fileset, {
@@ -692,7 +694,7 @@ async function startCamera() {
     }
     tracking = true;
     statusEl.textContent = 'Камера активна';
-    hintEl.textContent = 'Покажи ладони в кадре. Сведи большой и указательный пальцы.';
+    hintEl.textContent = 'Покажи камере обе ладошки — я помогу начать игру!';
     document.querySelector('#cameraBtn').textContent = 'Камера включена';
     document.querySelector('#cameraBtn').classList.add('active');
     detectHands();
@@ -704,16 +706,36 @@ async function startCamera() {
 }
 let previousTips = [null,null];
 let detectionErrorCount = 0;
+let lastDetectionAt = 0;
+const smoothedLandmarks = new Map();
+function smoothDetectedHands(landmarks, handednesses) {
+  const active = new Set();
+  const result = landmarks.map((points,index)=>{
+    const key = handednesses[index]?.[0]?.categoryName || String(index);
+    active.add(key);
+    const previous = smoothedLandmarks.get(key);
+    const next = points.map((point,i)=>previous ? ({x:previous[i].x*.42+point.x*.58,y:previous[i].y*.42+point.y*.58,z:(previous[i].z||0)*.42+(point.z||0)*.58}) : ({...point}));
+    smoothedLandmarks.set(key,next);
+    return next;
+  });
+  for(const key of smoothedLandmarks.keys()) if(!active.has(key)) smoothedLandmarks.delete(key);
+  return result;
+}
+function tactileFeedback(kind='tap') {
+  if(typeof navigator.vibrate==='function') navigator.vibrate(kind==='create'?[18,24,18]:12);
+}
 function detectHands() {
   if (!tracking || !handLandmarker) return;
   try {
-    if (video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA && video.currentTime !== lastVideoTime) {
+    const now = performance.now();
+    if (video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA && video.currentTime !== lastVideoTime && now-lastDetectionAt>=40) {
       lastVideoTime = video.currentTime;
-      const result = handLandmarker.detectForVideo(video, performance.now());
+      lastDetectionAt = now;
+      const result = handLandmarker.detectForVideo(video, now);
       detectionErrorCount = 0;
-    const hands = result.landmarks || [];
     const labels = result.handednesses || [];
-    handState.textContent = hands.length ? hands.length + ' РУКИ В КАДРЕ' : 'РУКИ НЕ ОБНАРУЖЕНЫ';
+    const hands = smoothDetectedHands(result.landmarks || [],labels);
+    handState.textContent = hands.length===2 ? 'ОБЕ РУКИ НАЙДЕНЫ' : hands.length===1 ? 'ВИЖУ ОДНУ РУКУ' : 'ИЩУ ТВОИ РУКИ';
     document.querySelector('#handHud').dataset.detected = String(hands.length);
     const pinches = hands.map((lm,i) => ({
       lm, label: labels[i]?.[0]?.categoryName || (i===0?'Left':'Right'),
@@ -770,11 +792,11 @@ function detectHands() {
                 addString(creating.start,creating.current,creating.screenStart,creating.screenCurrent);
                 createdSuccessfully=true;
               } else {
-                hintEl.textContent='Отрезок слишком короткий. Разведи руки дальше — тогда появится устойчивая нота.';
+                hintEl.textContent='Ещё чуть-чуть! Разведи ладошки подальше.';
               }
             }
             creating=null; pinchStartFrames=0; releaseFrames=0;
-            if(createdSuccessfully) hintEl.textContent=selectedInstrument==='drums'?'Пэд закреплён. Ударяй кончиком пальца по кругу.':'Струна закреплена. Нота зафиксирована. Играй по ней пальцем.';
+            if(createdSuccessfully) hintEl.textContent=selectedInstrument==='drums'?'Барабан готов! Постучи по нему пальчиком.':'Ура! Струна готова. Проведи пальчиком поперёк неё — услышишь ноту!';
           }
         } else {
           // Ambiguous tracking frame: do not commit. Keep the preview and wait.
@@ -787,7 +809,7 @@ function detectHands() {
           ? 'Положение пэда меняется вместе с руками. Разожми оба захвата, чтобы закрепить.'
           : 'Смотри на название ноты и частоту над отрезком. Меняй расстояние, затем отпусти оба захвата.';
       } else {
-        hintEl.textContent='Коснись большим и указательным пальцами обеих рук одновременно и удерживай.';
+        hintEl.textContent='Соедини большой и указательный пальчики на обеих руках.';
       }
     } else if(hands.length) {
       if(creating) {
@@ -796,7 +818,7 @@ function detectHands() {
         hintEl.textContent='Нужны обе руки. Черновик отменён, покажи обе руки снова.';
       }
       cursor.position.copy(handToWorld(hands[0][8]));cursor.visible=true;
-      hintEl.textContent=hands.length<2?'Подними вторую руку — для создания нужны обе.':'Зажми большой и указательный пальцы обеих рук одновременно.';
+      hintEl.textContent=hands.length<2?'Покажи вторую ладошку — нужны две!':'Соедини большие и указательные пальчики.';
     } else {
       if(creating) {
         // Losing either hand is not a release gesture: cancel the draft instead of fixing it.
